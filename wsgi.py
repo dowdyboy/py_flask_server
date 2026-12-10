@@ -90,14 +90,50 @@ def _graceful_exit(reason='graceful shutdown complete'):
     os._exit(0)
 
 
+class _StopRequested(BaseException):
+    """信号处理器抛出它，用来**打断** waitress 阻塞中的 select()。
+
+    为什么不是直接 `server.close()`（旧实现）：
+      select() 正轮询监听 socket 时，在信号处理器里把它 close 掉，
+      主循环会立刻 `OSError: [Errno 9] Bad file descriptor`（PEP 475 对 EINTR
+      的自动重试会拿已关闭的 fd 再 select 一次）。该异常穿出 `server.run()`，
+      被当成"serve loop 崩溃"→ 日志写 crash、退出码 1、在途请求被 os._exit 掐断。
+
+    抛异常是可靠跳出 select 的方式（与 KeyboardInterrupt 同理）：
+    异常传播期间 PEP 475 不再重试，主循环干净退出，随后再做 drain。
+    继承 BaseException 是刻意的——它不该被业务代码的 `except Exception` 吞掉。
+    """
+
+
+def _drain_in_flight(server, graceful_timeout=GRACEFUL_TIMEOUT):
+    """停止 accept 并等在途请求处理完（最多 graceful_timeout 秒）。
+
+    顺序很重要：
+      1. `task_dispatcher.shutdown()`：不再派发新任务，等待正在执行的任务结束
+         （waitress 默认只等 5s，这里显式传入自己的超时）；
+      2. `server.close()`：关闭监听 socket 与所有连接（二次 shutdown 立即返回）。
+    只有第 1 步真正完成了 drain 才能关连接，否则客户端会收到 RST。
+    """
+    dispatcher = getattr(server, 'task_dispatcher', None)
+    if dispatcher is not None:
+        try:
+            dispatcher.shutdown(cancel_pending=True, timeout=graceful_timeout)
+        except Exception as e:      # 清理失败不应阻断后续关闭
+            Logger.warn(f'waitress task dispatcher shutdown error: {e}')
+    try:
+        server.close()
+    except Exception as e:
+        Logger.warn(f'waitress server close error: {e}')
+
+
 def _install_signal_handlers(server, graceful_timeout=GRACEFUL_TIMEOUT):
-    """注册 SIGTERM/SIGINT：停止 accept → 等在途请求完成 → 退出。
+    """注册 SIGTERM/SIGINT：打断主循环 → 停止 accept → 等在途请求完成 → 退出。
 
     实现要点：
-      - `server.close()` 只关闭监听 socket 并从 asyncore map 中移除，**不会**打断已建立
-        的连接；`server.run()` 的 loop 在 map 清空后自然返回，此时在途请求已处理完
-        （修复前直接 os._exit(0)，在途请求被强杀，滚动更新时表现为偶发 502/400）。
-      - 空闲 keep-alive 连接会一直占着 map，因此用看门狗线程在上限时间后强制退出。
+      - 处理器只负责"标记 + 起看门狗 + 抛 _StopRequested"，**不**碰 server.close()：
+        见 _StopRequested 的说明，在 select() 期间关 fd 会把优雅关闭变成崩溃退出；
+      - drain 由 main() 在循环跳出后执行（_drain_in_flight），因此退出码是 0；
+      - 看门狗线程在 graceful_timeout 后兜底强制退出，防止卡死请求挂住进程；
       - 二次信号（运维连按 Ctrl+C）立即退出，不等 drain。
 
     Returns:
@@ -113,10 +149,6 @@ def _install_signal_handlers(server, graceful_timeout=GRACEFUL_TIMEOUT):
         state['triggered'] = True
         Logger.info(f'Graceful shutdown initiated (signal {signum}): '
                     f'stop accepting, drain in-flight requests up to {graceful_timeout}s')
-        try:
-            server.close()
-        except Exception as e:
-            Logger.warn(f'waitress server close error: {e}')
 
         watchdog = threading.Timer(
             graceful_timeout,
@@ -124,6 +156,9 @@ def _install_signal_handlers(server, graceful_timeout=GRACEFUL_TIMEOUT):
         )
         watchdog.daemon = True
         watchdog.start()
+        # 打断 select()：main() 捕获它后进入 drain；若此时还没开始 serve，
+        # 同样会在 main() 的 try 外层被捕获（见 main 的 except _StopRequested）。
+        raise _StopRequested(signum)
 
     signal.signal(signal.SIGTERM, _handler)
     signal.signal(signal.SIGINT, _handler)
@@ -163,12 +198,16 @@ def main():
 
     options = _waitress_options()
     server = create_server(app, **options)
-    _install_signal_handlers(server)
-    Logger.info(f'waitress serving on http://{config.host}:{config.port} '
-                f'(threads={config.thread_num}, graceful_timeout={GRACEFUL_TIMEOUT}s)')
     try:
-        # 收到信号后 close() 已执行，loop 在在途连接处理完后返回 → 正常退出路径
+        _install_signal_handlers(server)
+        Logger.info(f'waitress serving on http://{config.host}:{config.port} '
+                    f'(threads={config.thread_num}, graceful_timeout={GRACEFUL_TIMEOUT}s)')
         server.run()
+    except _StopRequested:
+        # 信号驱动的关闭：主循环已被打断，此刻起不再 accept 新连接。
+        # 必须先把在途请求处理完再关连接，否则客户端收到 RST（滚动更新时表现为 502）。
+        Logger.info(f'draining in-flight requests up to {GRACEFUL_TIMEOUT}s before closing')
+        _drain_in_flight(server)
     except BaseException:
         # 服务循环异常退出：绝不能伪装成"优雅关闭"。此前用 try/finally 直接走
         # _graceful_exit()（内部 os._exit(0)），崩溃会变成退出码 0 + 日志写
@@ -178,7 +217,9 @@ def main():
         _cleanup_resources()
         os._exit(1)
     else:
-        _graceful_exit('Graceful shutdown complete')
+        # 主循环自行返回（例如 CloseRequested 之外的空 map 场景）也要先 drain
+        _drain_in_flight(server)
+    _graceful_exit('Graceful shutdown complete')
 
 
 if __name__ == '__main__':

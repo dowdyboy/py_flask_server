@@ -3,6 +3,70 @@
 本模板项目的变更记录。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.9.2] - 2026-12-10
+
+### 修复（Docker / Linux 全链路实测发现）
+
+- **Docker 部署默认连不上 MySQL（P0）**：`mysql:8.0` 官方镜像建的是
+  `caching_sha2_password` 账号，PyMySQL 在非 TLS 连接下完成该认证需要 `cryptography`，
+  而依赖清单里没有它——dev/prod 两套编排首次启动都会 app `unhealthy`、`readyz` 503，
+  日志是 `'cryptography' package is required for sha256_password or
+  caching_sha2_password auth methods`。现在 `requirements.txt` / `pyproject.toml`
+  显式声明并锁进 `constraints.txt`；文档同时给出 `--default-authentication-plugin=
+  mysql_native_password` 的替代方案。
+- **waitress 的"优雅关闭"实际是崩溃退出（P0）**：信号处理器里 `server.close()` 关掉了
+  正被 `select()` 轮询的监听 fd，主循环抛 `OSError: [Errno 9] Bad file descriptor`
+  （PEP 475 会拿已关闭的 fd 重试）→ 日志写 "serve loop crashed"、**退出码 1**、
+  在途请求被 `os._exit` 掐断（实测 6s 慢请求在 SIGTERM 后 27ms 内断开）。
+  改为：处理器只标记 + 起看门狗 + 抛 `_StopRequested` 打断主循环，`main()` 用
+  `task_dispatcher.shutdown(timeout=GRACEFUL_TIMEOUT)` drain 后再关连接 → **退出码 0**。
+  新增回归：`test_signal_handler_breaks_serve_loop_without_closing`、
+  `test_drain_in_flight_*`、`test_main_exits_0_on_signal_and_drains`。
+- **`restart` 与 worker 退出码共同导致重启风暴**：`scripts/worker.py` 在"未注册任务"时
+  返回 1，而 prod compose 的 worker 是 `restart: unless-stopped` → 无限重启。
+  两处都改：worker 在"没有活可干"时返回 **0**；worker 服务的 restart 策略改为
+  `on-failure:5`（`unless-stopped` 对退出码 0 同样会重启，只改退出码止不住循环）。
+- **prod 编排日志不落盘**：`./logs` 是 bind mount，Docker 把它建成 `root:root 755`，
+  容器内 `appuser(1000)` 写不进去，`server.log` 从不生成（且不易察觉）。
+  改为 named volume `logs_data`（镜像里预建 `/app/logs` 且属主为 appuser，
+  空卷初始化时继承属主），并在 Dockerfile 里预建目录；bind mount 用法与
+  `chown 1000:1000` 的要求写进文档。
+- **dev 与 prod 共用数据卷**：两套编排在同一目录下共享 compose project name，
+  同名卷会让"先跑 dev 再跑 prod"直接复用开发库。prod 卷改名为
+  `mysql_data_prod` / `redis_data_prod`。
+- **SQLAlchemy 2.1 不兼容**：`Flask-SQLAlchemy` 只要求 `>=2.0`，不锁上限时
+  `pip install -r requirements.txt` 会装到 2.1，触发
+  `TypeError: 'InternalTraversal' object is not callable`（2.1.10 实测 9 个用例失败）。
+  `requirements.txt` / `pyproject.toml` 增加 `SQLAlchemy>=2.0.36,<2.1`，
+  文档与快速开始统一加 `-c constraints.txt`。
+- **eventlet monkey_patch 打得太晚**：补丁原先在 `factory.py` 导入期执行，此时
+  Flask/Werkzeug 已导入，eventlet 遍历已存在对象时抛
+  `Working outside of application context`，每个 gunicorn worker 刷 5 条异常。
+  新增 `flask_server/async_bootstrap.py`：入口脚本（`server.py` / `wsgi_gunicorn.py`）
+  在导入 Flask **之前**调用 `prepare_async_mode()`。该模块刻意不读 `ConfigProxy`
+  （读它的属性会 `from flask import current_app`，等于又把 Flask 拉进来），
+  而是直接读环境变量 + 项目根 `.env`。
+  另修两处 eventlet 细节：① gunicorn 的 `EventletWorker` 会**无条件**再打一次补丁，
+  而 eventlet 的 `monkey_patch` 不幂等 → 打完后把入口替换为 no-op；
+  ② 用 `monkey_patch(os=False)`，避免 eventlet 把 `os.write` 也变绿后，
+  gunicorn arbiter 的 wakeup 管道写入触发
+  `RuntimeError: do not call blocking functions from the mainloop`（SIGTERM 退出码 1）。
+  新增 `tests/test_async_bootstrap.py`。
+- **`[gunicorn] starting on ...` 被打印多次**：fork 前 stdout 未 flush，
+  每个 worker 各刷一次缓冲区。加 `flush=True`。
+- **`verify_real_env.py` 两处必然失败**：① `--mysql-uri` 传参时 migrate 子进程拿不到
+  URI（`flask db` 命令组不存在 → "No such command 'db'"），现在显式注入子进程环境；
+  ② 末尾"user 行落在 MySQL"断言隐含要求 `AUTH_STORE=sqlalchemy`，而 `.env.example`
+  默认 `memory`，现在脚本内强制切到 sqlalchemy 并注释说明。
+- **`_e2e` 与代码/文档漂移**（长期不在 CI 里跑，已积压）：`base_env()` 会清空
+  `SQLALCHEMY_URI`/`REDIS_URL`，导致 README 承诺的"export 环境变量优先"实际不生效
+  （导入期快照原始环境修复，`redis_url()` 同源）；UDP 截断期望 58B→64B（实现按
+  `max_message_length` 截断）；非法 JSON 期望 `code=-1`→`1001`；refresh 重用检测后
+  新 token 应被一并吊销（原用例断言相反）；scaffold 版本/README 用例数/覆盖率/
+  `stop_grace_period` 改为与源文件动态比对而不是硬编码；死信重放改为校验 CLI 文档与
+  `replay_dead` 的 args/kwargs 实现；`e2e_misc` 的 `split('重放一条死信')` IndexError
+  与"Windows 专属断言在 POSIX 上误报"一并修掉。
+
 ## [0.9.1] - 2026-11-21
 
 ### 修复（GitHub Actions 首轮）

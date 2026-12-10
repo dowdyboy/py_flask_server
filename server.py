@@ -1,3 +1,9 @@
+# eventlet 的 monkey_patch 必须发生在任何 socket/Flask 导入之前，
+# 因此这两行必须是本文件最先执行的代码（详见 flask_server/async_bootstrap.py）
+from flask_server.async_bootstrap import prepare_async_mode
+
+prepare_async_mode()
+
 from werkzeug.serving import is_running_from_reloader
 from flask_server.wsgi import app
 from flask_server import config

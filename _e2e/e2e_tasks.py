@@ -461,11 +461,15 @@ def test_worker_cli():
 
 
 def test_worker_cli_no_tasks():
-    """没有注册任务时 worker 以退出码 1 结束（生产编排 profile 默认不启动的原因）。"""
+    """没有注册任务时 worker 以**退出码 0** 结束。
+
+    退出码 1 会被 restart 策略当成故障：prod compose 的 worker 是 `on-failure:5`，
+    `unless-stopped` 更是连 0 也会重启——"没有活可干"不该触发重启循环。
+    """
     remove_probe_modules()
     try:
         cp = run_script(['scripts/worker.py', '--once'], env=base_env())
-        R.check('无任务时 worker 退出码 1', cp.returncode == 1, cp.stdout[-1000:] + cp.stderr[-1000:])
+        R.check('无任务时 worker 退出码 0', cp.returncode == 0, cp.stdout[-1000:] + cp.stderr[-1000:])
         R.contains('无任务提示', cp.stdout, '没有可用任务')
     finally:
         install_probe_modules()

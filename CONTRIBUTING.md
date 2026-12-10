@@ -10,7 +10,7 @@ git clone <repo-url> py_flask_server
 cd py_flask_server
 python -m venv .venv
 # Windows: .venv\Scripts\activate      Linux / macOS: source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements.txt -c constraints.txt -r requirements-dev.txt
 cp .env.example .env                   # Windows: copy .env.example .env
 python server.py                       # http://127.0.0.1:5000/docs
 ```

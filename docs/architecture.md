@@ -299,9 +299,12 @@ def on_message(conn, data, addr):
    传入**不同** URI 会抛 `RuntimeError`，而不是悄悄继续用第一个库（那会导致"以为在写测试库、
    实际写生产库"）。SocketIO / 内存缓存 / 限流计数仍是进程内共享
 2. **只有 eventlet monkey patch 是导入期行为**：`SOCKETIO_ASYNC_MODE=eventlet` 的 patch
-   必须在 import 前完成；`SOCKETIO_ENABLED` / `SOCKETIO_ASYNC_MODE` 本身可按 app 注入
+   必须在 import 前完成，由 `flask_server/async_bootstrap.py` 统一负责 ——
+   三个入口脚本最早的代码就是 `prepare_async_mode()`（在 `import flask_server.wsgi`
+   之前）。`SOCKETIO_ENABLED` / `SOCKETIO_ASYNC_MODE` 本身仍可按 app 注入
    （`create_app(framework_config=...)`）。若该 app 要求 eventlet 但导入期未打补丁，
-   会降级为 `threading` 并告警
+   会降级为 `threading` 并告警（在已导入 Flask/Werkzeug 之后补打会触发 eventlet
+   的实例遍历异常 `Working outside of application context`）
 3. **日志配置在 create_app 时按 cfg 确定（每个 app 独立 logger）**：`DEBUG` / `LOG_FORMAT` /
    `LOG_FILE_PATH` 在 `Logger.configure(app, cfg)` 执行时读取；运行期改这些配置不会重建
    handler，也不随其它 app 的配置变化（无 app 上下文的脚本回退进程默认 logger）

@@ -48,8 +48,14 @@ services:
     volumes:
       - ./storage:/app/storage
       - ./webui:/app/webui
-      # 日志目录（不是单个文件）：宿主不存在时 Docker 自动建目录，app 写 server.log 即可
-      - ./logs:/app/logs
+      # 日志用 **named volume** 而不是 ./logs 的 bind mount：
+      #   - bind mount 时宿主目录由 Docker 创建为 root:root 755，容器内 appuser(1000)
+      #     写不进去，server.log 根本不会生成（旧版默认配置就是这样，日志静默丢失）；
+      #   - named volume 会沿用镜像里 /app/logs 的属主(appuser)，开箱即可写。
+      # 需要日志直接落在宿主目录时，改成下面这行，并先在宿主执行
+      # `mkdir -p logs && sudo chown 1000:1000 logs`：
+      #   - ./logs:/app/logs
+      - logs_data:/app/logs
     restart: unless-stopped
     # PID 1 用 tini 回收僵尸进程；wsgi.py 的 GRACEFUL_TIMEOUT=15s，
     # stop_grace_period 必须大于它，否则 Docker 会在 drain 完成前 SIGKILL
@@ -57,7 +63,10 @@ services:
     stop_grace_period: 25s
 
   # 任务队列消费者（独立进程，与 app 分开扩容/重启）
-  # 默认不启动（tasks 为空时 worker 会以退出码 1 结束，避免 up 之后反复重启）：
+  # 默认不启动（profile 未启用时不会拉起）。两层配合避免重启循环：
+  #   1. tasks 为空时 worker 以**退出码 0** 结束（"没有活可干"不是故障）；
+  #   2. restart 用 on-failure:5 而不是 unless-stopped —— 后者对**退出码 0 也会重启**，
+  #      光靠退出码改不了重启风暴；on-failure 只在真正失败时重启，且最多 5 次。
   #   docker-compose -f docker-compose.prod.yml --profile worker up -d --build
   # 需要先在本机 flask_server/task/ 下定义任务；REDIS_URL 必须配置（内存队列跨进程不可见）
   worker:
@@ -76,7 +85,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    restart: unless-stopped
+    # 只在失败时重启（上限 5 次）。unless-stopped 连"退出码 0"也会重启，
+    # 会让"没有任务"这种正常结束变成重启风暴。
+    restart: on-failure:5
     # PID 1 用 tini 回收僵尸进程（worker 会起子任务线程/子进程）
     init: true
     # 收到 SIGTERM 后不再取新任务、等在途任务跑完；长任务请调大
@@ -90,7 +101,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-apppass}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}
     volumes:
-      - mysql_data:/var/lib/mysql
+      - mysql_data_prod:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 5s
@@ -107,7 +118,7 @@ services:
       exec redis-server --appendonly yes --requirepass "${REDIS_PASSWORD}";
       else exec redis-server --appendonly yes; fi'
     volumes:
-      - redis_data:/data
+      - redis_data_prod:/data
     healthcheck:
       # 认证开启时 redis-cli ping 会返回 NOAUTH（非 PONG），健康检查需带密码；
       # 未设置 REDIS_PASSWORD 时条件展开为空（等价裸 ping）
@@ -118,5 +129,9 @@ services:
     restart: unless-stopped
 
 volumes:
-  mysql_data:
-  redis_data:
+  # 与开发编排(docker-compose.yml)的卷名**刻意区分**：两套编排在同一目录下会共享
+  # 同一个 compose project name，若沿用同名卷，先跑 dev 再跑 prod 会直接复用开发库
+  # （表现为"生产环境里看到开发数据"）。
+  mysql_data_prod:
+  redis_data_prod:
+  logs_data:

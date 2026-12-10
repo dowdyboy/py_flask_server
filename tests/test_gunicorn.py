@@ -50,8 +50,14 @@ def test_worker_class_eventlet_only_when_async_mode_eventlet(monkeypatch):
     monkeypatch.setattr(mod.config, 'socketio_async_mode', 'eventlet')
     monkeypatch.setattr(mod.importlib.util, 'find_spec', lambda name: None)
     assert mod._worker_class() == 'sync'
-    # 开启 + eventlet 模式 + eventlet 已安装 → eventlet worker
+    # 装了 eventlet 但导入期没 monkey_patch → 仍然 sync：
+    # 未打补丁的 eventlet worker 会在主循环里报
+    # "do not call blocking functions from the mainloop"
     monkeypatch.setattr(mod.importlib.util, 'find_spec', lambda name: object())
+    monkeypatch.setattr(mod, 'is_patched', lambda: False)
+    assert mod._worker_class() == 'sync'
+    # 装了 eventlet 且导入期已 monkey_patch → eventlet worker
+    monkeypatch.setattr(mod, 'is_patched', lambda: True)
     assert mod._worker_class() == 'eventlet'
 
 

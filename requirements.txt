@@ -12,6 +12,17 @@ flask-cors>=6.0.2,<7.0
 Flask-SQLAlchemy>=3.1.1,<4.0
 flask-migrate>=4.0.0,<5.0
 PyMySQL>=1.1.2,<2.0
+# 显式约束 ORM 上限：Flask-SQLAlchemy 只要求 >=2.0，而 SQLAlchemy 2.1 改动了
+# Cython cache-key 的内部接口，当前 ORM 用法会抛
+# `TypeError: 'InternalTraversal' object is not callable`（2.1.10 实测 9 个用例失败）。
+# 不锁上限时 `pip install -r requirements.txt` 会装到 2.1，CI 与镜像则因
+# constraints.txt 恰好装的是 2.0.x —— 同一份代码两套结果，属于必须消除的不确定性。
+SQLAlchemy>=2.0.36,<2.1
+# MySQL 8 默认用 caching_sha2_password：PyMySQL 在非 TLS 连接下做该认证需要
+# cryptography（缺失时报 "'cryptography' package is required for sha256_password or
+# caching_sha2_password auth methods"）。docker-compose 默认连的就是 MySQL 8，
+# 因此这是运行时必需依赖，不是可选优化。
+cryptography>=46.0,<52.0
 # 缓存（未配置 REDIS_URL 时自动降级为内存缓存）
 redis>=5.0.0,<6.0
 # 配置加载（自动读取项目根 .env）

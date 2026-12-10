@@ -57,6 +57,11 @@ python scripts/worker.py --concurrency 4
 TASK_WORKER_EMBEDDED=true python server.py
 ```
 
+> 若 `flask_server/task/` 下还没有任何 `@task`，worker 会打印"没有可用任务"并以
+> **退出码 0** 结束——"没有活可干"不是故障。容器编排里还要配合 `restart: on-failure`
+> （prod compose 用的是 `on-failure:5`）：`unless-stopped` 对退出码 0 也会重启，
+> 只改退出码是止不住重启循环的。真正异常（队列不可用等）才返回 1。
+
 ---
 
 ## 2. 语义与保证

@@ -27,7 +27,13 @@ RUN find /app -name '__pycache__' -type d -exec rm -rf {} + \
     && find /app -name '*.pyc' -delete
 
 # 创建非 root 用户并切换
-RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# 同时预建日志/上传目录并归属 appuser：
+#   - 用 named volume 挂载时，Docker 会沿用镜像内目录的属主 → 容器可直接写；
+#   - 用 bind mount（如 ./logs:/app/logs）时，宿主目录由 Docker 建成 root:root，
+#     容器内 appuser(1000) 写不进去，需要宿主侧 `chown 1000:1000 ./logs`。
+RUN useradd -m -u 1000 appuser \
+    && mkdir -p /app/logs /app/storage \
+    && chown -R appuser:appuser /app
 USER appuser
 
 # 暴露端口

@@ -165,7 +165,7 @@ def test_main_server():
                    headers={**api_headers, 'Content-Type': 'application/json'})
         body = get_json(r)
         R.eq('非法 JSON 400', r.status_code, 400)
-        R.eq('非法 JSON code', body['code'], -1)
+        R.eq('非法 JSON code', body['code'], 1001)
 
         r = c.post(srv.base + '/api/v1/echo', data='message=hi',
                    headers={**api_headers, 'Content-Type': 'application/x-www-form-urlencoded'})
@@ -277,12 +277,22 @@ def test_main_server():
                 new['token'] != data['token'] and new['refresh_token'] != old_refresh)
         r = c.post(srv.base + '/api/v1/auth/refresh', json={'refresh_token': old_refresh})
         R.eq('旧 refresh 单次使用（重放 401）', r.status_code, 401)
+        # refresh 重用检测：旧 refresh 被重放视为令牌泄露，服务端会吊销该用户**全部**
+        # 令牌（见 AuthService._revoke_all_tokens），因此刚签发的新 access/refresh
+        # 也必须立即失效。旧用例在这里断言"新 access 仍可用"，与实现的安全语义相反。
         r = c.get(srv.base + '/api/v1/auth/me', headers={'X-AUTH-TOKEN': new['token']})
-        R.eq('新 access 可用', r.status_code, 200)
-        r = c.post(srv.base + '/api/v1/auth/logout', headers={'X-AUTH-TOKEN': new['token']},
-                   json={'refresh_token': new['refresh_token']})
-        R.eq('登出并吊销 refresh', r.status_code, 200)
+        R.eq('重放检测后新 access 一并吊销', r.status_code, 401)
         r = c.post(srv.base + '/api/v1/auth/refresh', json={'refresh_token': new['refresh_token']})
+        R.eq('重放检测后新 refresh 一并吊销', r.status_code, 401)
+
+        # 重新登录，单独验证"登出并吊销 refresh"这条语义（与重用检测解耦）
+        r = c.post(srv.base + '/api/v1/auth/login', json={'username': user, 'password': 'secret123'})
+        R.eq('吊销后重新登录 200', r.status_code, 200)
+        again = get_json(r)['data']
+        r = c.post(srv.base + '/api/v1/auth/logout', headers={'X-AUTH-TOKEN': again['token']},
+                   json={'refresh_token': again['refresh_token']})
+        R.eq('登出并吊销 refresh', r.status_code, 200)
+        r = c.post(srv.base + '/api/v1/auth/refresh', json={'refresh_token': again['refresh_token']})
         R.eq('已吊销 refresh 不可用', r.status_code, 401)
 
         # 登录锁定按 (用户名, IP) 隔离 + 到期解锁

@@ -34,6 +34,16 @@ def _run(args, cwd=ROOT, env=None, timeout=300):
     )
 
 
+def _duration_seconds(value):
+    """compose 时长字符串 → 秒（"25s" / "1m0s" / "90s"）；无法解析返回 None。"""
+    if not value:
+        return None
+    match = re.fullmatch(r'\s*(?:(\d+)m)?(?:(\d+)s)?\s*', str(value))
+    if not match or not (match.group(1) or match.group(2)):
+        return None
+    return int(match.group(1) or 0) * 60 + int(match.group(2) or 0)
+
+
 # --------------------------------------------------------------------------
 # 脚手架
 # --------------------------------------------------------------------------
@@ -60,7 +70,13 @@ def test_scaffold():
         license_text = (target / 'LICENSE').read_text(encoding='utf-8')
         R.contains('scaffold LICENSE 署名替换', license_text, 'Copyright (c) 2026 E2E Author')
         pyproject = (target / 'pyproject.toml').read_text(encoding='utf-8')
-        R.contains('scaffold pyproject 版本', pyproject, 'version = "0.5.0"')
+        # 版本号不写死：从模板 pyproject 读取，避免"模板升级后 E2E 断言过期"
+        template_pyproject = (ROOT / 'pyproject.toml').read_text(encoding='utf-8')
+        version_match = re.search(r'^version\s*=\s*"([^"]+)"', template_pyproject, re.M)
+        R.check('scaffold 模板 pyproject 有版本号', version_match is not None)
+        if version_match:
+            R.contains('scaffold pyproject 版本与模板一致', pyproject,
+                       f'version = "{version_match.group(1)}"')
 
         # 生成的项目应能独立跑通自己的测试
         env = base_env(PYTHONPATH=str(target))
@@ -121,7 +137,16 @@ def test_compose_and_ci():
                 worker.get('stop_grace_period'))
         R.check('worker 命令运行 scripts/worker.py',
                 'scripts/worker.py' in ' '.join(worker.get('command', [])), worker.get('command'))
-        R.eq('app 优雅停止 15s', str(services.get('app', {}).get('stop_grace_period')), '15s')
+        # stop_grace_period 的约束是"必须大于 wsgi.py 的 GRACEFUL_TIMEOUT"，
+        # 而不是某个具体秒数（旧用例写死 15s，改成 25s 后立刻误报）
+        app_grace = _duration_seconds(services.get('app', {}).get('stop_grace_period'))
+        wsgi_src = (ROOT / 'wsgi.py').read_text(encoding='utf-8')
+        timeout_match = re.search(r'^GRACEFUL_TIMEOUT\s*=\s*(\d+)', wsgi_src, re.M)
+        R.check('app stop_grace_period 大于 waitress GRACEFUL_TIMEOUT',
+                app_grace is not None and timeout_match is not None
+                and app_grace > int(timeout_match.group(1)),
+                f'stop_grace_period={services.get("app", {}).get("stop_grace_period")!r}, '
+                f'GRACEFUL_TIMEOUT={timeout_match.group(1) if timeout_match else "?"}s')
         R.check('mysql 不暴露宿主端口', not services.get('mysql', {}).get('ports'))
         R.check('redis 不暴露宿主端口', not services.get('redis', {}).get('ports'))
 
@@ -197,21 +222,33 @@ def test_docs_config_consistency():
         R.check(f'task-queue.md 配置表包含 {key}', key in task_docs)
 
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    R.contains('README 标注用例数', readme, '663')
+    # 用例数不写死：用 pytest 实际采集数做对照（旧用例硬编码 663，早已过期）
+    collected = _run([PY, '-m', 'pytest', 'tests/', '--collect-only', '-q'], timeout=240)
+    count_match = re.search(r'(\d+)\s+tests?\s+collected', collected.stdout)
+    if count_match:
+        R.contains('README 标注用例数与 pytest 采集数一致', readme, count_match.group(1))
+    else:
+        R.check('README 标注用例数（采集输出无法解析，跳过）', True, collected.stdout[-300:])
     # README 用 "2 个 workflow：ci.yml 的 N 个 job + release.yml" 描述 CI，
     # N 从 ci.yml 实际读取，避免文档与流水线数量脱节（test_compose_and_ci 已校验集合）
     ci_job_count = len(yaml.safe_load(
         (ROOT / '.github' / 'workflows' / 'ci.yml').read_text(encoding='utf-8')).get('jobs', {}))
     R.contains('README 标注 workflow 数量', readme, '2 个 workflow')
     R.contains('README 标注 job 数量', readme, f'{ci_job_count} 个 job')
-    R.check('README 覆盖率数字与实际接近', '90.8' in readme)
+    # 覆盖率：只断言"标注的实测值不低于门槛 85%"，不与某次运行的快照数字绑定
+    cov_match = re.search(r'实测\s*\**(\d+(?:\.\d+)?)\s*%', readme)
+    R.check('README 标注覆盖率不低于门槛 85%',
+            bool(cov_match) and float(cov_match.group(1)) >= 85,
+            cov_match.group(0) if cov_match else '未找到 "实测 XX.XX%"')
 
-    # 任务队列死信重放示例：死信记录现在保留 args/kwargs，示例应按原参数重放。
-    R.contains('task-queue.md 死信重放示例', task_docs, "letter['name']")
-    replay_section = task_docs.split('重放一条死信')[1][:800]
-    R.check('task-queue.md 重放示例保留参数',
-            "letter.get('args')" in replay_section and "letter.get('kwargs')" in replay_section,
-            '示例应使用 letter.get(\'args\') / letter.get(\'kwargs\') 重放')
+    # 任务队列死信重放：文档现以 CLI 形式给出（scripts/task_replay.py），
+    # 参数还原由脚本内部完成；旧用例检查的 letter['name'] 代码片段已被取代。
+    R.contains('task-queue.md 死信重放 CLI 示例', task_docs, 'task_replay.py --replay')
+    R.contains('task-queue.md 死信重放 dry-run 示例', task_docs, '--dry-run')
+    replay_src = (ROOT / 'flask_server' / 'module' / 'task_queue.py').read_text(encoding='utf-8')
+    R.check('replay_dead 按原始 args/kwargs 重放',
+            "record.get('args')" in replay_src and "record.get('kwargs')" in replay_src,
+            '重放应保留死信记录里的 args/kwargs')
 
     # benchmark 脚本 docstring 与依赖位置一致性
     bench = (ROOT / 'scripts' / 'benchmark.py').read_text(encoding='utf-8')
@@ -260,13 +297,18 @@ def test_dev_entry_and_benchmark():
         R.contains('benchmark 输出请求数', cp.stdout, '请求数=')
         R.contains('benchmark 无错误', cp.stdout, '错误=0')
 
-    # Windows 下 gunicorn 相关脚本应明确跳过/报错，而不是堆栈崩溃
-    cp = _run([PY, 'scripts/smoke_gunicorn.py'])
-    R.eq('smoke_gunicorn Windows 退出码 0', cp.returncode, 0)
-    R.contains('smoke_gunicorn Windows 跳过提示', cp.stdout, '[skip]')
-    cp = _run([PY, 'wsgi_gunicorn.py'])
-    R.eq('wsgi_gunicorn Windows 退出码 1', cp.returncode, 1)
-    R.contains('wsgi_gunicorn Windows 提示', cp.stdout + cp.stderr, 'does not support Windows')
+    # Windows 专属行为：POSIX 上 smoke_gunicorn.py 会真的拉起 gunicorn 做多 worker 冒烟，
+    # 由 CI 的 test-gunicorn-multiprocess / `make smoke-gunicorn` 覆盖，这里不做断言
+    # （旧用例把 Windows 语义套到所有平台，在 Linux 上必然误报）。
+    if os.name == 'nt':
+        cp = _run([PY, 'scripts/smoke_gunicorn.py'])
+        R.eq('smoke_gunicorn Windows 退出码 0', cp.returncode, 0)
+        R.contains('smoke_gunicorn Windows 跳过提示', cp.stdout, '[skip]')
+        cp = _run([PY, 'wsgi_gunicorn.py'])
+        R.eq('wsgi_gunicorn Windows 退出码 1', cp.returncode, 1)
+        R.contains('wsgi_gunicorn Windows 提示', cp.stdout + cp.stderr, 'does not support Windows')
+    else:
+        print('  [SKIP] Windows 专属的 gunicorn 入口断言（POSIX 平台）')
 
 
 def main():

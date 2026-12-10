@@ -18,6 +18,13 @@ TMP_DIR = E2E_DIR / 'tmp'
 LOG_DIR = E2E_DIR / 'logs'
 PY = sys.executable
 
+# 导入即快照一次真实进程环境。
+# base_env() 会刻意把 SQLALCHEMY_URI / REDIS_URL 置空（被拉起的服务进程不该连真实库），
+# 而 e2e_http.py 在 import 时就 `os.environ.update(base_env())`。若依赖检查只看
+# os.environ，`export REDIS_URL=... && python _e2e/e2e_tasks.py` 会被误判为"未配置"
+# —— 与 _e2e/README.md「进程环境变量优先，其次项目根 .env」的承诺相反。
+_ORIGINAL_ENV = dict(os.environ)
+
 # 以 `python _e2e/xxx.py` 运行时，sys.path[0] 是 _e2e/ 而非项目根；补上项目根
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -82,8 +89,11 @@ EXIT_ENV_MISSING = 2
 
 
 def env_value(name):
-    """读进程环境，回退到项目根 .env；返回去掉首尾空白的值（未配置返回空串）。"""
-    value = os.environ.get(name) or parse_dotenv().get(name) or ''
+    """读进程环境（含被 base_env() 清空前的原始值），回退到项目根 .env。
+
+    返回去掉首尾空白的值（未配置返回空串）。
+    """
+    value = _ORIGINAL_ENV.get(name) or os.environ.get(name) or parse_dotenv().get(name) or ''
     return value.strip().strip('"\'')
 
 
@@ -132,8 +142,12 @@ def require_command(script, command, purpose):
 
 
 def redis_url(db=15):
-    """真实 Redis URL（改写 DB 号，避免污染业务库）；未配置返回 None。"""
-    url = parse_dotenv().get('REDIS_URL')
+    """真实 Redis URL（改写 DB 号，避免污染业务库）；未配置返回 None。
+
+    与 require_env 使用同一取值逻辑：进程环境变量（导入期快照）优先，
+    其次项目根 .env。
+    """
+    url = env_value('REDIS_URL')
     if not url:
         return None
     return re.sub(r'/\d+$', f'/{db}', url)

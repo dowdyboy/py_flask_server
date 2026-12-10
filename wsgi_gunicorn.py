@@ -29,6 +29,12 @@ def _check_platform():
 
 _check_platform()
 
+# eventlet 必须在导入 Flask / flask_server.wsgi 之前 monkey_patch，
+# 否则补丁会"打晚"，每个 worker 都会抛 monkey_patching 异常（见 async_bootstrap）
+from flask_server.async_bootstrap import is_patched, prepare_async_mode  # noqa: E402
+
+prepare_async_mode()
+
 from flask_server.wsgi import app   # noqa: E402
 from flask_server import config     # noqa: E402
 
@@ -41,6 +47,10 @@ def _worker_class():
     而 eventlet 是可选依赖（requirements.txt 中为注释）。未安装时 gunicorn 在解析
     worker class 阶段直接失败，整个入口起不来——factory.py 里的降级逻辑被完全绕过。
     即使装了 eventlet，也会出现"SocketIO 实为 threading、worker 却是 eventlet"的错配。
+
+    现在还要求 monkey_patch 已在导入期完成（is_patched()）：仅仅"装了 eventlet"
+    不足以用 eventlet worker，补丁没打上的 eventlet worker 会在主循环里报
+    "do not call blocking functions from the mainloop"。
     """
     if not config.socketio_enabled:
         return 'sync'
@@ -50,6 +60,10 @@ def _worker_class():
     if importlib.util.find_spec('eventlet') is None:
         print('[WARN] SOCKETIO_ASYNC_MODE=eventlet but eventlet is not installed; '
               'falling back to sync worker (SocketIO will run in threading mode)')
+        return 'sync'
+    if not is_patched():
+        print('[WARN] eventlet is installed but monkey_patch was not applied at import time; '
+              'falling back to sync worker')
         return 'sync'
     return 'eventlet'
 
@@ -186,7 +200,7 @@ def run():
     # 默认（未设 WORKER_NUM 时为 4）保持一致，未显式配置时也能触发告警
     print_startup_banner(worker_num=options['workers'])
     print(f'[gunicorn] starting on {options["bind"]} '
-          f'workers={options["workers"]} worker_class={options["worker_class"]}')
+          f'workers={options["workers"]} worker_class={options["worker_class"]}', flush=True)
     StandaloneApplication(app, options).run()
 
 

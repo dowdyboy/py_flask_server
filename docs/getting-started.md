@@ -19,8 +19,8 @@ python -m venv .venv
 # Linux/macOS
 source .venv/bin/activate
 
-# 安装依赖
-pip install -r requirements.txt -r requirements-dev.txt
+# 安装依赖（-c constraints.txt 锁定到与 CI/镜像一致的版本组合）
+pip install -r requirements.txt -c constraints.txt -r requirements-dev.txt
 
 # 配置环境变量（自动加载，无需 export）
 cp .env.example .env

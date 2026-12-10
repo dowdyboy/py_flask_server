@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flask-server"
-version = "0.9.1"
+version = "0.9.2"
 description = "A production-grade Flask web service scaffold with layered architecture"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -40,6 +40,8 @@ dependencies = [
     "marshmallow>=3.21.0,<4.0",
     "Werkzeug>=3.1.5,<4.0",
     "PyMySQL>=1.1.2,<2.0",
+    "SQLAlchemy>=2.0.36,<2.1",
+    "cryptography>=46.0,<52.0",
     "waitress>=3.0.2,<4.0",
     "MarkupSafe>=3.0.3,<4.0",
     "redis>=5.0.0,<6.0",
@@ -152,3 +154,8 @@ ignore = ["E501"]
 "flask_server/__init__.py" = ["F403"]
 "flask_server/model/__init__.py" = ["F403"]
 "flask_server/factory.py" = ["E402"]
+# 入口脚本的第一段代码必须是 prepare_async_mode()（eventlet 补丁要在导入 Flask 之前），
+# 因此其后的 import 必然不在文件顶部，属于刻意设计
+"server.py" = ["E402"]
+"wsgi_gunicorn.py" = ["E402"]
+"wsgi.py" = ["E402"]

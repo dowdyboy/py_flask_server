@@ -2,17 +2,17 @@ import hashlib
 import uuid
 from functools import wraps
 
+from .async_bootstrap import is_patched, requested_async_mode
 from .config import config
 
-# 仅 eventlet 模式才 monkey_patch（须在 socket 相关导入前执行）
-_socketio_will_init = config.socketio_enabled
-_async_mode = config.socketio_async_mode
-if _socketio_will_init and _async_mode == 'eventlet':
-    try:
-        import eventlet
-        eventlet.monkey_patch()
-    except ImportError:
-        _async_mode = 'threading'   # 未安装 eventlet 则降级为 threading
+# eventlet 的 monkey_patch 是**导入期**行为，已由入口脚本在导入 Flask 之前执行
+# （见 flask_server/async_bootstrap.py）。本模块只读取"进程实际处于哪种模式"：
+# 若入口脚本没调用 prepare_async_mode()（例如测试直接 import 本模块），
+# 就降级为 threading —— 在这里补打补丁已经太晚，反而会让 eventlet 去打补丁
+# 时遍历已导入的 werkzeug 对象并抛 "Working outside of application context"。
+_socketio_will_init, _async_mode = requested_async_mode()
+if _socketio_will_init and _async_mode == 'eventlet' and not is_patched():
+    _async_mode = 'threading'
 
 from flask import Flask, request, g, Response
 from flask_cors import CORS

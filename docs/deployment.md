@@ -56,16 +56,25 @@ SOCKETIO_ENABLED=true SOCKETIO_ASYNC_MODE=eventlet WORKER_NUM=4 python wsgi_guni
 9. **后台任务**：任务消费者建议**独立进程/独立容器**部署（`python scripts/worker.py`），
    与 Web 进程分开扩容重启。必须配置 `REDIS_URL`（内存队列只在入队的进程内可见）；
    `TASK_WORKER_EMBEDDED=true` 只适合单进程开发。详见 [task-queue.md](task-queue.md)
-   > `docker-compose.prod.yml` 已内置 `worker` 服务（默认不启动，避免没定义任务时反复重启）：
-   > `docker compose -f docker-compose.prod.yml --profile worker up -d --build`
+   > `docker-compose.prod.yml` 已内置 `worker` 服务（默认不启动）。没有定义任务时
+   > worker 以**退出码 0** 结束，且该服务的 restart 策略是 `on-failure:5`
+   > （不是 `unless-stopped`——后者对退出码 0 也会重启，照样形成重启循环）。
+   > 启用命令：`docker compose -f docker-compose.prod.yml --profile worker up -d --build`
 
 ### 优雅退出
 
 | 入口 | 行为 |
 |---|---|
-| `python wsgi.py` | 收到 SIGTERM/SIGINT 后：**停止 accept 新连接** → 等待在途请求处理完（最长 `GRACEFUL_TIMEOUT`=15s）→ 依次停止内嵌任务 worker、协议服务器、DB 连接池/Redis/线程池 → 退出。空闲 keep-alive 连接由看门狗超时兜底；**二次信号立即退出** |
+| `python wsgi.py` | 收到 SIGTERM/SIGINT 后：信号处理器**只打断主循环**（抛 `_StopRequested`，不在处理器里关 socket）→ 停止 accept → 通过 waitress 的 `task_dispatcher.shutdown()` 等在途请求处理完（最长 `GRACEFUL_TIMEOUT`=15s）→ 关闭连接 → 依次停止内嵌任务 worker、协议服务器、DB 连接池/Redis/线程池 → **退出码 0**。空闲 keep-alive 连接/卡死请求由看门狗超时兜底；**二次信号立即退出** |
 | `python wsgi_gunicorn.py` | 由 gunicorn 自身管理 `graceful_timeout`（15s）与 worker 优雅退出（任务消费者是独立进程，不在此列） |
-| `python scripts/worker.py` | 收到 SIGTERM/SIGINT 后**不再取新任务**，等在途任务执行完再退出；容器请把 `stop_grace_period` 设得比最长任务长 |
+| `python scripts/worker.py` | 收到 SIGTERM/SIGINT 后**不再取新任务**，等在途任务执行完再退出；容器请把 `stop_grace_period` 设得比最长任务长。**未注册任何任务时以退出码 0 结束**（"没有活可干"不是故障，避免容器重启循环） |
+
+> ⚠️ waitress 的优雅关闭有个坑（本仓库已修复，改代码时别退回去）：
+> 在信号处理器里直接 `server.close()` 会关掉正被 `select()` 轮询的监听 fd，
+> 主循环抛 `OSError: [Errno 9] Bad file descriptor`（PEP 475 会拿已关闭的 fd 重试），
+> 表现为"日志写 serve loop crashed + 退出码 1 + 在途请求被掐断"。
+> 正确做法见 `wsgi.py::_StopRequested` / `_drain_in_flight`，回归用例
+> `tests/test_wsgi.py::test_signal_handler_breaks_serve_loop_without_closing`。
 
 ## Docker 部署
 
@@ -73,12 +82,20 @@ SOCKETIO_ENABLED=true SOCKETIO_ASYNC_MODE=eventlet WORKER_NUM=4 python wsgi_guni
 
 ```bash
 cp .env.example .env
-docker-compose up -d
-docker-compose ps
+docker compose up -d          # Compose v2（docker-compose v1 已停止维护）
+docker compose ps
 ```
 
 服务：app 在 `http://localhost:5000`，MySQL `3306`，Redis `6379`（均带 healthcheck，
 app 依赖 MySQL/Redis 就绪后启动）。
+
+> **MySQL 8 认证**：官方 `mysql:8.0` 镜像给账号建的是 `caching_sha2_password`，
+> PyMySQL 在非 TLS 连接下完成该认证需要 `cryptography` —— 它已在 `requirements.txt`
+> 中（并锁进 `constraints.txt`），因此镜像开箱即可连库。
+> 若你刻意去掉这个依赖，也可以在 compose 的 mysql 服务上加
+> `command: --default-authentication-plugin=mysql_native_password` 作为替代方案。
+> 缺依赖时的典型症状：app 一直 `unhealthy`、`/api/v1/readyz` 返回 503，日志里是
+> `'cryptography' package is required for sha256_password or caching_sha2_password auth methods`。
 
 > compose 中的 app 服务（以及 prod 的 worker 服务）均启用 `init: true`
 > （tini 作为 PID 1 回收僵尸进程）。开发编排的 `stop_grace_period` 为 10s
@@ -89,24 +106,30 @@ app 依赖 MySQL/Redis 就绪后启动）。
 ### 容器化生产部署
 
 ```bash
-docker-compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 prod 编排与开发版的差异：
 - app 使用 waitress 入口（`python wsgi.py`）
 - MySQL/Redis 不暴露宿主端口（仅内网互通）
 - `SECRET_KEY` / `MYSQL_ROOT_PASSWORD` 必填校验（缺失直接拒绝启动）
-- `LOG_FILE_PATH=/app/server.log`，并把 `./server.log` 挂载到宿主便于日志采集
-  （若容器未设置 `LOG_FILE_PATH`，该挂载不会有内容）
+- 数据卷名与开发编排**刻意区分**（`mysql_data_prod` / `redis_data_prod`）：
+  两套编排在同一目录下会共享 compose project name，同名卷会让"先跑 dev 再跑 prod"
+  直接复用开发库
+- `LOG_FILE_PATH=/app/logs/server.log`，日志目录用 **named volume** `logs_data` 挂载
 - app 与 worker 启用 `init: true`；app 的 `stop_grace_period: 25s` >
   `wsgi.py` 的 `GRACEFUL_TIMEOUT=15s`，worker 为 60s
 
-> ⚠️ 镜像内以非 root 用户（`appuser`，uid 1000）运行，compose 将宿主目录
-> `./storage`（文件上传落盘）与 `./server.log` 以 bind mount 挂载进容器。
-> `./server.log` 只有在容器设置了 `LOG_FILE_PATH`（prod compose 已设为 `/app/server.log`）时
-> 才会有日志写入；未设置时该挂载只是空文件。**Linux 宿主上若这些目录/文件属 root 且权限不足
-> （如 755），appuser 无法写入**，文件上传/日志写入会报错。请确保宿主目录可写：
-> `chmod -R a+w storage`（或改属主 `chown 1000:1000`），或改用 named volume。
+> ⚠️ 镜像内以非 root 用户（`appuser`，uid 1000）运行。日志用 named volume
+> （`logs_data:/app/logs`）是因为镜像里预建了 `/app/logs` 且属主是 appuser，
+> Docker 初始化空卷时会沿用该属主，开箱即可写。**如果改成 bind mount**（`./logs:/app/logs`）：
+> Docker 会把不存在的宿主目录建成 `root:root 755`，appuser 写不进去，
+> `server.log` 根本不会生成（旧版默认配置就是这个坑，日志静默丢失）。
+> 必须先在宿主执行 `mkdir -p logs && sudo chown 1000:1000 logs`。
+> 同理，`./storage` 是 bind mount（文件上传落盘），Linux 宿主上需
+> `chmod -R a+w storage` 或 `chown 1000:1000 storage`，否则上传会报权限错误。
+> named volume 里的日志可用 `docker compose exec app tail -f /app/logs/server.log` 查看，
+> 或 `docker compose cp app:/app/logs/server.log ./` 导出。
 
 ### 单独构建镜像
 
@@ -125,7 +148,7 @@ docker run -p 5000:5000 \
 > `DEBUG=true` 会覆盖镜像内置的 `APP_ENV=production`。
 > 若坚持用 `.env`，先改成 `SERVER_HOST=0.0.0.0`、`APP_ENV=production`、`DEBUG=false`，
 > 并确认 `SECRET_KEY` / `SQLALCHEMY_URI` 不是模板默认值。需要文件日志时再加
-> `-e LOG_FILE_PATH=/app/server.log`。
+> `-e LOG_FILE_PATH=/app/logs/server.log`（镜像内已预建 `/app/logs` 且属主为 appuser）。
 
 镜像采用多阶段构建（builder 安装依赖 → 最终层仅运行时文件），体积更小。
 镜像默认 `CMD ["python", "wsgi.py"]`（waitress）；WebSocket 场景改用 `server.py`，

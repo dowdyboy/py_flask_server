@@ -71,5 +71,8 @@ services:
     restart: unless-stopped
 
 volumes:
+  # 开发专用卷名（生产编排用 mysql_data_prod / redis_data_prod）：
+  # 两套编排在同一目录下共享 compose project name，卷名相同会导致
+  # "先跑 dev 再跑 prod 就复用了开发库"，必须刻意区分。
   mysql_data:
   redis_data:

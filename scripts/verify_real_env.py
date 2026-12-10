@@ -182,9 +182,16 @@ def step_migrate(args):
             (['upgrade'], 'flask db upgrade'),
         ):
             log(f'{label} ...')
+            # 必须把连接串显式传给子进程：scripts/db.py 内部通过 FLASK_APP 创建 app，
+            # 没有 SQLALCHEMY_URI 时 create_app() 不会初始化 db/Migrate，
+            # `flask db` 命令组根本不存在（表现为 "No such command 'db'"）。
+            # 旧实现只在 --mysql-uri 传参的路径上踩这个坑（.env 里有值时侥幸通过）。
+            env = dict(os.environ)
+            env['SQLALCHEMY_URI'] = args.mysql_uri
+            env['REDIS_URL'] = args.redis_url
             result = subprocess.run(
                 [sys.executable, os.path.join(PROJECT_ROOT, 'scripts', 'db.py')] + cmd,
-                cwd=PROJECT_ROOT,
+                cwd=PROJECT_ROOT, env=env,
             )
             if result.returncode != 0:
                 raise RuntimeError(f'{label} failed (rc={result.returncode})')
@@ -219,6 +226,10 @@ def step_http_flow(args, redis_client, mysql_url):
     # 不再依赖 .env 是否启用限流（修复前 .env 未开启时限流步骤必然 FAIL）
     os.environ['RATE_LIMIT_ENABLED'] = 'true'
     os.environ['RATE_LIMIT_PER_MINUTE'] = '100'
+    # 本步骤最后要断言"user 行落在真实 MySQL"，因此认证必须走 sqlalchemy 存储。
+    # .env.example 默认 AUTH_STORE=memory（用户只存在进程内），不强制切换的话
+    # 该断言在"照默认配置跑 make verify"时必然失败——这是脚本的隐含前提，写死在这里。
+    os.environ['AUTH_STORE'] = 'sqlalchemy'
     from flask_server import app
 
     client = app.test_client()
@@ -487,6 +498,13 @@ def main():
         if not _dbname.endswith(_suffix):
             print(f'[WARN] {_flag}={_dbname!r} 不以 {_suffix!r} 结尾；该库会被脚本创建并在结束时 DROP，'
                   '请确认它不是任何真实业务库')
+
+    # 让本进程内创建的 app（step_http_flow 用 test_client 直接打接口）也连到同一套库：
+    # 否则 `--mysql-uri` 传参时进程环境里没有 SQLALCHEMY_URI，AUTH_STORE=sqlalchemy
+    # 会直接抛 "需要配置 SQLALCHEMY_URI"，注册/登录全部 500。
+    # 显式参数优先于环境变量/`.env`（与脚本用法说明一致）。
+    os.environ['SQLALCHEMY_URI'] = args.mysql_uri
+    os.environ['REDIS_URL'] = args.redis_url
 
     log(f'MySQL:  {mask_uri(args.mysql_uri)}')
     log(f'Redis:  {mask_uri(args.redis_url)}')

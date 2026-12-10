@@ -362,11 +362,12 @@ def test_udp():
         R.eq('UDP 主动 send', rt(b'active'), b'active-reply')
         # 超长数据报：Windows 的 recvfrom 缓冲不足会丢弃（WSAEMSGSIZE），
         # Linux 则截断后返回；文档写“静默截断”，存在平台差异。
+        # 截断长度 = max_message_length（构造时传的 64），外加 handler 拼的前缀 b'echo:'。
         got = rt(b'x' * 100)
         if os.name == 'nt':
             R.check('UDP 超长数据报在 Windows 被丢弃（文档写截断）', got is None, got)
         else:
-            R.eq('UDP 超长数据报截断', got, b'echo:' + b'x' * 58)
+            R.eq('UDP 超长数据报截断', got, b'echo:' + b'x' * 64)
     finally:
         server.stop()
     R.check('UDP stop 后幂等', server.stop() is None)

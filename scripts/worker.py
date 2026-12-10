@@ -61,9 +61,14 @@ def main(argv=None):
     # 1) 发现任务（flask_server/task/ 下建文件即注册）
     names = auto_import_tasks()
     if not names:
-        Logger.error('未注册任何任务：请在 flask_server/task/ 下用 @task 声明任务')
-        print('没有可用任务，退出。')
-        return 1
+        # 退出码必须是 0：这属于"没有活可干"，不是故障。
+        # 旧实现返回 1，而 docker-compose.prod.yml 的 worker 服务是
+        # `restart: unless-stopped`（对非零退出码生效）→ 容器无限重启；
+        # 同时 systemd Restart=on-failure / K8s 重启策略也会把它当失败反复拉起。
+        Logger.warn('未注册任何任务：请在 flask_server/task/ 下用 @task 声明任务；'
+                    '本次以退出码 0 结束（避免容器重启循环）')
+        print('没有可用任务，退出（退出码 0）。')
+        return 0
     print(f'已注册任务（{len(names)}）：' + ', '.join(names))
 
     # 2) 构建队列与 worker

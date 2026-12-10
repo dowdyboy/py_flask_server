@@ -28,8 +28,8 @@
 ## 2. 常用本地命令
 
 ```bash
-# 安装（含 pip-audit / ruff / mypy / pytest）
-pip install -r requirements.txt -r requirements-dev.txt
+# 安装（含 pip-audit / ruff / mypy / pytest；-c 锁定与 CI 一致的版本）
+pip install -r requirements.txt -c constraints.txt -r requirements-dev.txt
 
 # 与 CI 完全一致的覆盖率门槛
 pytest tests/ --cov=flask_server --cov-report=term --cov-fail-under=85

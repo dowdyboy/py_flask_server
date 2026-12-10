@@ -577,8 +577,13 @@ def _load_worker_cli():
 
 
 def test_worker_cli_exits_when_no_tasks(capsys):
+    """没有注册任务时应以**退出码 0** 结束。
+
+    退出码 1 会让 `restart: unless-stopped` / systemd Restart=on-failure
+    把"没有活可干"当成故障，容器无限重启。
+    """
     cli = _load_worker_cli()
-    assert cli.main([]) == 1
+    assert cli.main([]) == 0
     assert '没有可用任务' in capsys.readouterr().out
 
 

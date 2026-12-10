@@ -34,7 +34,7 @@ ARMv7 离线包。先看"通用"一节，再跳到你的部署方式。
 |---|---|
 | `wsgi.py`（waitress） | SIGTERM → 停止 accept → 等在途 HTTP 请求（最多 15s）→ 停内嵌 worker → 停 TCP/UDP（等在途 handler，最多 5s）→ dispose DB/关闭 Redis → 退出码 0；serve loop 崩溃则退出码 1 |
 | `wsgi_gunicorn.py` | gunicorn `graceful_timeout=15s`；worker 退出前由 gunicorn 回收；`child_exit` 清理多进程指标文件 |
-| `scripts/worker.py` | SIGTERM → 不再取新任务 → 等在途任务（最多 15s，`stop_grace_period` 应更大） |
+| `scripts/worker.py` | SIGTERM → 不再取新任务 → 等在途任务（最多 15s，`stop_grace_period` 应更大）；**未注册任务时退出码 0**（避免重启循环），异常退出才是 1 |
 
 > Docker/K8s 的 `stop_grace_period` / `terminationGracePeriodSeconds` 必须**大于**上面的窗口，
 > 否则会先 SIGKILL，在途请求/任务被强杀。
