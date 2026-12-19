@@ -53,7 +53,7 @@
 - `module/` 可依赖 `util/`，不依赖 `component/`、`controller/`
 - `component/` 可依赖 `module/`、`util/`，不依赖 `controller/`
 - `controller/` 可依赖 `service/`、`model/`、`util/`、`schema/`，以及 `factory.json_response`
-  与 `config`（`hello_controller` 即 `from ..factory import json_response`、`from ..config import config`）
+  与 `config`（`example_controller` 即 `from ..factory import json_response`）
 - `factory.py` 是最上层装配者，可 import 所有层。其中 `config` / `flask` / `util` 是**模块级**导入；
   只有 `module` / `component` / `controller` 在 `create_app()` 函数内部延迟 import
   （避免循环依赖与导入期副作用）
@@ -255,6 +255,15 @@ class UserView(MethodView):
 ```
 
 保存即生效（自动注册 Blueprint）。需要 `@app.route` 风格时用模块级 `def register(app)`。
+
+**模块裁剪**：`register_controllers` 维护一张"内置 controller 模块 → 配置开关"
+门控表（`controller/__init__.py` 的 `_CONTROLLER_GATES`）：开关关闭时该模块整体
+不注册并记 INFO 日志。内置的 webui / auth 接口 / 示例 / rbac / audit / ops-mqtt
+分别跟随 `WEBAUI_ENABLED` / `AUTH_APIS_ENABLED` / `EXAMPLES_ENABLED` /
+`RBAC_ENABLED` / `AUDIT_ENABLED` / `MQTT_ENABLED`；探针（health_controller）与
+ops queue/scheduler 属部署基础设施，不在门控表内、始终注册。门控按**每个 app
+的 framework_config** 在注册阶段判定（controller 模块本身只 import 一次），
+`create_app(framework_config=...)` 注入不同开关即得到不同路由集合。
 
 ### 新增一个 TCP/UDP 消息处理器
 

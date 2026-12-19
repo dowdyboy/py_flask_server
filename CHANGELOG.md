@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+### 新增（模块裁剪开关）
+
+- **按配置开关裁剪功能模块**：脚手架功能面可按实际项目组合，全部经 `.env` 开关控制
+  （门控在 `register_controllers` 按每个 app 的 framework_config 于注册阶段判定，
+  `create_app(framework_config=...)` 注入不同组合即得到不同路由集合）：
+  - 新开关 4 个（默认全开，向后兼容）：`WEBAUI_ENABLED`（'/' 与静态 catch-all）、
+    `API_DOCS_ENABLED`（/openapi.json + /docs 整组文档路由，OPENAPI_URL_PREFIX=None
+    官方禁用方式，参数校验不受影响）、`AUTH_APIS_ENABLED`（/api/v1/auth/* 整组，
+    与 AUTH_ENABLED 正交）、`EXAMPLES_ENABLED`（/hello、/api/v1/echo 演示路由）
+  - 内置管理/查询接口随所属模块走：`RBAC_ENABLED=false` → /api/v1/rbac/* 不注册；
+    `AUDIT_ENABLED=false` → /api/v1/audit/* 不注册；`MQTT_ENABLED=false` →
+    /api/v1/ops/mqtt 不注册（该视图拆至 mqtt_ops_controller.py）
+  - 不可裁剪（部署基础设施）：healthz/readyz 探针（hello_controller 拆分为
+    health_controller + example_controller）、/api/v1/ops/queue|scheduler、
+    统一异常处理与安全响应头
+  - 裁剪的模块记 INFO 日志说明；docs/configuration.md 新增"模块裁剪"开关总表，
+    .env.example / architecture.md / README 同步；tests/test_module_switches.py 9 例
+    （url_map 断言，默认组合基线 + 单开关 + 组合裁剪 + 按 app 注入）
+
 ### 新增（RBAC 权限 / 审计日志 / 对象存储 / MQTT 服务器）
 
 - **RBAC 权限系统**（`RBAC_ENABLED`，默认关闭）：角色→权限集合 / 用户→角色集合模型，
@@ -50,8 +69,8 @@
 - **测试**：tests/test_rbac.py 30 例、tests/test_audit.py 18 例、tests/test_object_storage.py
   16 例（含假 S3 HTTP 服务 + boto3 端到端）、tests/test_mqtt_server.py 15 例（原生 socket
   构造 MQTT 报文端到端验证，不依赖 amqtt 客户端）、tests/test_ops_controller.py 增 2 例
-  （ops/mqtt 端点）；全量 965 例、覆盖率 90.30%（代码评审修复后增至 973 例、90.12%，
-  新增 8 例见上文"修复"块）
+  （ops/mqtt 端点）；全量 965 例、覆盖率 90.30%（代码评审修复与模块裁剪后
+  最终为 984 例、90.15%）
 - **依赖**：boto3 / amqtt 均为可选依赖（pyproject `[s3]` / `[mqtt]` 分组 + requirements.txt
   注释段 + requirements-dev.txt 测试覆盖）；零依赖启动不受影响；ARM 离线部署包已内置两组件
   闭包（aarch64 含 MQTT+S3，armv7 含 S3——amqtt 原生依赖无 armv7 wheel），详见各部署 README

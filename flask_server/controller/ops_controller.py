@@ -3,8 +3,6 @@
 - GET /api/v1/ops/queue      任务队列统计（后端类型、stream 名、ready/pending/delayed/dead）
 - GET /api/v1/ops/scheduler  调度器状态快照（运行状态、执行模式、触发锁、每个计划的
                              下次触发/上次结果/运行次数）
-- GET /api/v1/ops/mqtt       MQTT broker 状态快照（连接数/订阅数/retained 数；未运行时
-                             返回 running=False + 说明）
 
 鉴权跟随全局约定：AUTH_ENABLED=true 时拦截器要求 /api/ 下未豁免路径携带有效
 token（ops 不在豁免列表里，自动受保护）；AUTH_ENABLED=false 时服务整体开放
@@ -12,14 +10,16 @@ token（ops 不在豁免列表里，自动受保护）；AUTH_ENABLED=false 时�
 
 调度器通常跑在独立进程（scripts/scheduler.py）：本进程未启动调度器时，
 /scheduler 返回 running=False + 已注册的计划清单 + 说明，而不是报错。
+
+/api/v1/ops/mqtt 在 mqtt_ops_controller.py（随 MQTT_ENABLED 裁剪；本文件的
+queue/scheduler 属任务子系统、始终注册）。
 """
 
 from flask.views import MethodView
 from flask_smorest import Blueprint
 
 from ..config import config
-from ..module import (TaskQueueUnavailable, get_scheduler, get_task_queue, mqtt_server,
-                      schedule_registry)
+from ..module import TaskQueueUnavailable, get_scheduler, get_task_queue, schedule_registry
 from ..schema import GraceResultSchema
 from ..util import GraceResult
 
@@ -78,26 +78,3 @@ class SchedulerStatusView(MethodView):
                         '内嵌模式见 SCHEDULER_EMBEDDED）',
             })
         return GraceResult.ok(scheduler.status())
-
-
-@blp.route('/mqtt')
-class MqttStatusView(MethodView):
-    @blp.response(200, GraceResultSchema)
-    @blp.doc(security=[{'XAuthToken': []}])
-    @blp.alt_response(401, schema=GraceResultSchema,
-                      description='未登录 / Token 过期（AUTH_ENABLED=true 时需要）')
-    def get(self):
-        """MQTT broker 状态快照。
-
-        未启用/未运行：running=False + 配置说明。运行中：连接数/订阅数/
-        retained 消息数（broker 进程内状态，关闭竞态下可能不可读，端点不报错）。
-        """
-        status = mqtt_server.status()
-        if not status.get('running'):
-            return GraceResult.ok({
-                'running': False,
-                'enabled': config.mqtt_enabled,
-                'note': '本进程未运行 MQTT broker（MQTT_ENABLED=true 启用；'
-                        '协议服务器由入口统一启动，多 worker 部署见 docs/mqtt-server.md）',
-            })
-        return GraceResult.ok(status)

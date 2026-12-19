@@ -1,14 +1,20 @@
-from flask.views import MethodView
-from flask import current_app, has_app_context
-from flask_smorest import Blueprint
-from ..factory import json_response
-from ..util import Logger, GraceResult, ErrorCode
-from ..schema import GraceResultSchema, EchoSchema
-from ..config import config
 import time
 import threading
 
-Logger.info("hello_controller.py loaded")
+from flask.views import MethodView
+from flask import current_app, has_app_context
+from flask_smorest import Blueprint
+from ..util import Logger, GraceResult, ErrorCode
+from ..schema import GraceResultSchema
+from ..config import config
+
+Logger.info("health_controller.py loaded")
+
+# 健康检查/探针控制器（health / healthz / readyz）
+#
+# 属部署基础设施（容器/编排系统依赖），**始终注册**、不受任何裁剪开关影响
+# （controller/__init__.py 的 _CONTROLLER_GATES 刻意不收录本模块）。
+# 演示类接口在 example_controller.py（EXAMPLES_ENABLED 可裁剪）。
 
 # 进程启动时间（用于健康检查的 uptime 字段）
 _start_time = time.time()
@@ -21,25 +27,7 @@ _health_cache_ttl = 5
 _health_cache = {'ts': 0.0, 'db': 'ok', 'redis': 'ok'}
 _health_cache_lock = threading.Lock()
 
-
-# === @app.route 风格（最简示例，无校验无文档） ===
-# 这类直接挂在 app 上的路由通过模块级 register(app) 钩子装配（由 create_app 调用），
-# 保证同一份代码可以为不同的 app 实例注册路由。
-
-@json_response
-def hello():
-    """最简示例（统一 JSON 响应格式）"""
-    return GraceResult.ok({'message': 'Hello, World!'})
-
-
-def register(app):
-    """把 @app.route 风格的路由挂到指定 app（endpoint 名保持 'hello' 不变）"""
-    app.add_url_rule('/hello', 'hello', hello, methods=['GET'])
-
-
-# === flask-smorest Blueprint 风格（推荐：参数校验 + 自动 API 文档） ===
-
-blp = Blueprint('hello', 'hello', url_prefix='/api/v1', description='示例接口')
+blp = Blueprint('health', 'health', url_prefix='/api/v1', description='健康检查与探针')
 
 
 @blp.route('/health')
@@ -147,16 +135,3 @@ class ReadyzView(MethodView):
             return GraceResult.business_error(
                 ErrorCode.DEPENDENCY_NOT_READY, 'dependency not ready', status), 503
         return GraceResult.ok(status)
-
-
-@blp.route('/echo')
-class EchoView(MethodView):
-    @blp.arguments(EchoSchema)
-    @blp.response(200, GraceResultSchema)
-    @blp.alt_response(400, schema=GraceResultSchema,
-                      description='请求体不是合法 JSON（data 中给出字段级 messages）')
-    @blp.alt_response(422, schema=GraceResultSchema,
-                      description='参数校验失败（data 中给出字段级 messages）')
-    def post(self, data):
-        """回显消息（演示参数校验）"""
-        return GraceResult.ok({'echo': data['message']})

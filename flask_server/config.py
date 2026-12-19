@@ -203,6 +203,11 @@ class Config:
         self.api_spec_url = os.environ.get('API_SPEC_URL', '/openapi.json')
         self.api_docs_url = os.environ.get('API_DOCS_URL', '/docs')
         self.swagger_ui_url = os.environ.get('SWAGGER_UI_URL', 'https://cdn.jsdelivr.net/npm/swagger-ui-dist/')
+        # API 文档开关（默认开启）：关闭后 /openapi.json、/docs（Swagger UI）与
+        # /docs/redoc 等文档路由整体不注册（OPENAPI_URL_PREFIX=None 是 flask-smorest
+        # 的官方禁用方式）；参数校验（webargs）与 OpenAPI spec 生成不受影响，
+        # 只隐藏对外文档面。对外契约敏感/减小攻击面的项目可关闭。
+        self.api_docs_enabled = os.environ.get('API_DOCS_ENABLED', 'true').lower() in ('1', 'true', 'yes')
 
         # 安全配置
         self.default_secret_key = 'flask-server-scaffold-default-key-change-in-production'
@@ -296,6 +301,11 @@ class Config:
 
         # 认证模块配置（默认关闭；AUTH_STORE=sqlalchemy 时需配置 SQLALCHEMY_URI 并迁移建表）
         self.auth_enabled = os.environ.get('AUTH_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+        # 认证接口开关（默认开启）：AUTH_APIS_ENABLED=false 时 /api/v1/auth/* 整组
+        # 路由不注册（用户体系完全由外部 IdP 接管的项目可裁剪）。与 AUTH_ENABLED
+        # 正交：AUTH_ENABLED 控制"拦截器是否强制 token"，本开关控制"接口是否存在"。
+        # 默认 true 保持向后兼容（当前 AUTH_ENABLED=false 时 /api/v1/auth/* 仍存在）。
+        self.auth_apis_enabled = os.environ.get('AUTH_APIS_ENABLED', 'true').lower() in ('1', 'true', 'yes')
         self.auth_token_ttl = _parse_int('AUTH_TOKEN_TTL', 7 * 24 * 3600)   # token 有效期（秒，默认 7 天）
         # ≤0 非法：0 → 永久 token；负数 → Redis setex 报错降级 / 内存缓存立即过期（行为分裂），告警回退默认
         if self.auth_token_ttl <= 0:
@@ -505,6 +515,14 @@ class Config:
 
         # Webui配置
         self.webui_dir = os.path.join(self.project_dir, 'webui')
+        # Webui 开关（默认开启）：关闭后 '/' 与静态资源 catch-all 路由不注册
+        # （纯 API 服务可裁剪；webui/ 目录本身保留）。注意：关闭后未匹配路径
+        # 不再回退 index.html，未知路径一律 404。
+        self.webui_enabled = os.environ.get('WEBAUI_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+        # 示例接口开关（默认开启）：controller/example_controller.py 的演示路由
+        # （/hello、/api/v1/echo）随之裁剪；healthz/readyz 探针属部署基础设施，
+        # 始终注册、不受本开关影响。接入真实业务前建议关闭以减小接口面。
+        self.examples_enabled = os.environ.get('EXAMPLES_ENABLED', 'true').lower() in ('1', 'true', 'yes')
 
         # 自定义配置
 

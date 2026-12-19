@@ -420,7 +420,10 @@ def create_app(app_config=None, framework_config=None):
         'API_TITLE': cfg.api_title,
         'API_VERSION': cfg.api_version,
         'OPENAPI_VERSION': '3.0.3',
-        'OPENAPI_URL_PREFIX': '/',
+        # API_DOCS_ENABLED=false 时整组文档路由（spec/Swagger UI/ReDoc）不注册：
+        # OPENAPI_URL_PREFIX=None 是 flask-smorest 的官方禁用方式（DocBlueprintMixin
+        # 对 None 直接跳过注册）；参数校验与 spec 生成不受影响
+        'OPENAPI_URL_PREFIX': '/' if cfg.api_docs_enabled else None,
         'OPENAPI_JSON_PATH': cfg.api_spec_url,
         'OPENAPI_SWAGGER_UI_PATH': cfg.api_docs_url,
         'OPENAPI_SWAGGER_UI_URL': cfg.swagger_ui_url,

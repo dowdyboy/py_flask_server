@@ -17,6 +17,16 @@ def _restore_schedule_registry():
     schedule_registry._items.update(saved)
 
 
+@pytest.fixture
+def mqtt_client():
+    """MQTT_ENABLED=true 的隔离 app（/ops/mqtt 路由随模块开关注册）"""
+    from flask_server.config import Config
+    from flask_server.factory import create_app
+
+    app = create_app(framework_config=Config({'mqtt_enabled': True}))
+    return app.test_client()
+
+
 class TestQueueEndpoint:
     def test_returns_memory_queue_stats(self, client):
         resp = client.get('/api/v1/ops/queue')
@@ -68,16 +78,21 @@ class TestSchedulerEndpoint:
 
 
 class TestMqttStatusEndpoint:
-    def test_reports_not_running_when_disabled(self, client):
-        # 测试进程没有运行 MQTT broker：running=False + 配置说明（端点本身正常）
+    def test_route_absent_when_mqtt_disabled(self, client):
+        # MQTT_ENABLED=false（默认）：/ops/mqtt 随模块整体不注册（裁剪门控）
         resp = client.get('/api/v1/ops/mqtt')
+        assert resp.status_code == 404
+
+    def test_reports_not_running_when_enabled(self, mqtt_client):
+        # 已启用但本进程没有运行 broker：running=False + 说明（端点本身正常）
+        resp = mqtt_client.get('/api/v1/ops/mqtt')
         assert resp.status_code == 200
         data = resp.get_json()['data']
         assert data['running'] is False
-        assert data['enabled'] is False
+        assert data['enabled'] is True
         assert 'note' in data
 
-    def test_running_snapshot(self, client, monkeypatch):
+    def test_running_snapshot(self, mqtt_client, monkeypatch):
         from flask_server.module import mqtt_server
 
         class _FakeBroker:
@@ -87,7 +102,7 @@ class TestMqttStatusEndpoint:
 
         monkeypatch.setattr(mqtt_server, '_broker', _FakeBroker())
         monkeypatch.setattr(mqtt_server, '_loop', None)
-        resp = client.get('/api/v1/ops/mqtt')
+        resp = mqtt_client.get('/api/v1/ops/mqtt')
         data = resp.get_json()['data']
         assert data['running'] is True
         assert data['connections'] == 1
@@ -100,6 +115,11 @@ class TestOpsAuthAndSpec:
         spec = client.get('/openapi.json').get_json()
         assert '/api/v1/ops/queue' in spec['paths']
         assert '/api/v1/ops/scheduler' in spec['paths']
+        # MQTT 默认关闭：/ops/mqtt 不注册（随模块裁剪）
+        assert '/api/v1/ops/mqtt' not in spec['paths']
+
+    def test_openapi_declares_ops_mqtt_when_enabled(self, mqtt_client):
+        spec = mqtt_client.get('/openapi.json').get_json()
         assert '/api/v1/ops/mqtt' in spec['paths']
 
     def test_requires_token_when_auth_enabled(self):

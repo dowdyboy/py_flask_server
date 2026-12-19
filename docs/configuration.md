@@ -54,6 +54,9 @@
 | `API_VERSION` | `v1` | 接口版本（同时用于 `/api/v1/health` 返回的 version 字段） |
 | `API_SPEC_URL` | `/openapi.json` | OpenAPI JSON 路径 |
 | `API_DOCS_URL` | `/docs` | Swagger UI 路径（CSP 会针对该路径放宽） |
+| `API_DOCS_ENABLED` | `true` | API 文档开关：`false` 时 `/openapi.json`、`/docs`（Swagger UI）与 ReDoc 等文档路由整体不注册（`OPENAPI_URL_PREFIX=None` 官方禁用方式）；**参数校验不受影响**，spec 生成照常（只是不对外暴露）。减小对外文档面/攻击面时关闭 |
+| `WEBAUI_ENABLED` | `true` | Webui 开关：`false` 时 `/` 与静态资源 catch-all 路由不注册（纯 API 服务裁剪；`webui/` 目录保留）。注意关闭后未匹配路径一律 404，不再回退 `index.html` |
+| `EXAMPLES_ENABLED` | `true` | 示例接口开关：`false` 时演示路由（`/hello`、`/api/v1/echo`，controller/example_controller.py）不注册。`healthz`/`readyz` 探针属部署基础设施，**始终注册、不受本开关影响**。接入真实业务前建议关闭 |
 | `SECRET_KEY` | _默认值_ | Flask 密钥，生产环境必须修改 |
 | `MAX_CONTENT_LENGTH` | `16777216` | 请求体最大字节数（默认 16MB；须 > 0——0 会让所有带 body 的请求直接 413，非法值告警回退默认） |
 | `SWAGGER_UI_URL` | _CDN_ | Swagger UI 资源 URL（CSS/JS 都从这里取）。`/docs` 的 CSP 会**自动放行该 URL 的 scheme://host**，因此内网镜像/私有 CDN 可直接使用 |
@@ -87,6 +90,7 @@
 | `SECURITY_HEADERS_ENABLED` | `true` | 是否注入安全响应头（X-Frame-Options/CSP 等） |
 | `ETAG_ENABLED` | `true` | 条件请求：GET/HEAD 的 JSON 成功响应自动生成 `ETag`，`If-None-Match` 命中时返回 304（静态文件/流式响应不参与） |
 | `AUTH_ENABLED` | `false` | 是否启用全局认证保护（开启后 /api/ 下未豁免路径需 X-AUTH-TOKEN） |
+| `AUTH_APIS_ENABLED` | `true` | 认证接口开关：`false` 时 `/api/v1/auth/*` 整组路由不注册（用户体系完全由外部 IdP 接管的项目可裁剪）。与 `AUTH_ENABLED` 正交：后者控制"拦截器是否强制 token"，本开关控制"接口是否存在" |
 | `AUTH_TOKEN_TTL` | `604800` | access token 有效期（秒，默认 7 天） |
 | `AUTH_REFRESH_TOKEN_TTL` | `2592000` | refresh token 有效期（秒，默认 30 天） |
 | `AUTH_STORE` | `memory` | 认证用户存储：`memory`（进程内，默认）/ `sqlalchemy`（需配置 DB 并迁移建表）；拼错告警回退 `memory`（不再静默退化） |
@@ -118,6 +122,32 @@
 | `SCHEDULER_EMBEDDED` | `false` | 是否在 Web 进程内嵌定时调度器（开发便利；生产用 `scripts/scheduler.py`）。详见 [定时任务](scheduler.md) |
 | `SCHEDULER_EXECUTION` | `auto` | 调度执行模式：`auto`（有 `REDIS_URL` 走 `queue`，否则 `direct`）/ `queue` / `direct`；`queue` 未配 `REDIS_URL` 时启动失败 |
 | `SCHEDULER_MISFIRE_GRACE` | `60` | 错过触发的宽限期（秒，须 > 0）：停机期间错过的触发在宽限期内补执行一次，超过则跳过 |
+
+## 模块裁剪
+
+各功能模块都可通过环境变量开关裁剪，按实际项目组合接口面/进程行为
+（门控机制见 [architecture.md](architecture.md)：controller 按 app 的 framework_config
+在注册阶段判定，`create_app(framework_config=...)` 可注入不同组合）：
+
+| 开关 | 默认 | 关闭后裁剪的内容 |
+|---|---|---|
+| `AUTH_ENABLED` | `false` | 拦截器不再强制 token（认证功能整体停用；接口存在性见下行） |
+| `AUTH_APIS_ENABLED` | `true` | `/api/v1/auth/*` 路由不注册 |
+| `RBAC_ENABLED` | `false` | 权限装饰器退化为仅校验登录；`/api/v1/rbac/*` 路由不注册 |
+| `AUDIT_ENABLED` | `true` | 不记录审计事件；`/api/v1/audit/*` 路由不注册 |
+| `API_DOCS_ENABLED` | `true` | `/openapi.json`、`/docs` 等文档路由不注册（校验不受影响） |
+| `WEBAUI_ENABLED` | `true` | `/` 与静态 catch-all 不注册 |
+| `EXAMPLES_ENABLED` | `true` | `/hello`、`/api/v1/echo` 演示路由不注册 |
+| `MQTT_ENABLED` | `false` | 不启动 broker；`/api/v1/ops/mqtt` 路由不注册 |
+| `TCP_ENABLED` / `UDP_ENABLED` | `false` | 对应协议服务器不启动 |
+| `SOCKETIO_ENABLED` | `false` | SocketIO 不初始化 |
+| `METRICS_ENABLED` | `true` | `/metrics` 不注册 |
+| `RATE_LIMIT_ENABLED` | `false` | 限流不生效 |
+| `TASK_WORKER_EMBEDDED` / `SCHEDULER_EMBEDDED` | `false` | 进程内 worker/调度器不启动（独立脚本部署不受影响） |
+
+**不可裁剪**（部署基础设施）：`healthz`/`readyz` 探针、`/api/v1/ops/queue|scheduler`、
+统一异常处理与安全响应头。任务队列本体（`task/` 自动发现、`enqueue_task`）无开关：
+队列为惰性构建，不用时无运行开销。
 
 ## 数据库
 

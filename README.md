@@ -17,6 +17,7 @@
 - 🛡️ **RBAC 权限系统**：角色→权限（支持 `resource:*`/`*` 通配）、`@require_perm`/`@require_roles` 装饰器、角色管理接口、首个注册用户自动成管理员的 bootstrap、越权自动审计（详见 [rbac.md](docs/rbac.md)）
 - 📝 **持久化审计日志**：登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件落库（无数据库时自动降级结构化日志），保留策略惰性清理，分页查询接口（详见 [audit.md](docs/audit.md)）
 - 🗃️ **对象存储**：统一 put/get/delete/exists/list/presigned_url 接口，本地文件系统 / S3 兼容（AWS S3、MinIO，可选依赖 boto3）双后端，key 安全校验内置（详见 [object-storage.md](docs/object-storage.md)）
+- ✂️ **模块裁剪**：webui / API 文档 / 认证接口 / 示例 / RBAC / 审计 / MQTT 等各模块均可经 `.env` 开关启停，内置接口随模块裁剪（探针等部署基础设施始终保留），按项目需要组合接口面（开关总表见 [configuration.md](docs/configuration.md) 的"模块裁剪"一节）
 - 📄 **HTTP 约定**：统一响应 + 错误码枚举、分页工具（`paginate` + `PageSchema`）、ETag/304、
   `X-RateLimit-*` 配额头
 - 📊 **可观测性**：request_id 全链路、JSON 日志（`Logger.debug/info/warn/error/exception`，
@@ -74,7 +75,7 @@ py_flask_server/
 │   └── util/                  # 工具：日志 / 加密 / ID / 异步任务 / banner
 ├── examples/                  # 可运行的教学样例（含 api.http 测试集）
 ├── scripts/                   # 脚手架 / 迁移 / 任务消费者 / 冒烟与压测脚本
-├── tests/                     # 973 个用例（门槛 85%；实测 90.12%）
+├── tests/                     # 984 个用例（门槛 85%；实测 90.15%）
 ├── webui/                     # 静态前端（webui_controller 提供页面与静态资源）
 ├── storage/                   # 上传文件根目录（运行期生成，勿提交）
 ├── deployments/               # ARMv7/aarch64 等离线部署资料
