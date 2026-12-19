@@ -13,6 +13,8 @@ examples/
 │   ├── article_controller.py       # 文章增删改查（@app.route 风格）
 │   ├── user_crud_controller.py     # 用户 CRUD（flask-smorest Blueprint 风格，推荐）
 │   └── file_controller.py          # 文件上传/下载/删除（LocalFileStorage 闭环）
+│   ├── file_controller.py          # 文件上传/下载/删除（LocalFileStorage 闭环）
+│   └── rbac_demo_controller.py     # RBAC 权限装饰器示例（@require_perm/@require_roles）
 ├── service/
 │   ├── user_service.py             # 用户业务（@app.route 风格配套）
 │   ├── article_service.py          # 文章业务（@app.route 风格配套）
@@ -23,6 +25,8 @@ examples/
 │   ├── user.py                     # 反射式模型样例（不推荐，import 即连库）
 │   ├── user_declared.py            # 声明式模型正例（推荐，配合 Flask-Migrate）
 │   └── article.py                  # 反射式模型样例（不推荐）
+├── protocol/                       # 协议处理器示例（放 flask_server/handler/ 下由框架自动导入）
+│   └── mqtt_demo.py                # MQTT 消息处理/服务端发布示例（需 MQTT_ENABLED=true + pip install amqtt）
 ├── scheduler_demo.py               # APScheduler 定时任务示例
 ├── socketio_demo.py                # SocketIO 事件示例（需安装 Flask-SocketIO）
 └── api.http                        # REST Client 一键测试全部端点

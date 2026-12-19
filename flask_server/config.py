@@ -180,6 +180,14 @@ class Config:
         # 每数据报一线程：并发上限（超限丢弃数据报，防洪泛线程爆炸 DoS；≤0 表示不限制）
         self.udp_max_concurrency = _parse_int('UDP_MAX_CONCURRENCY', 256)
 
+        # MQTT 协议服务器配置（默认关闭；基于可选依赖 amqtt 的 MQTT 3.1.1 broker，
+        # 处理器注册见 flask_server/handler/ 与 module/mqtt_server.py，详见 docs/mqtt-server.md）
+        self.mqtt_enabled = os.environ.get('MQTT_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+        self.mqtt_host = os.environ.get('MQTT_HOST', '0.0.0.0')
+        self.mqtt_port = _parse_int('MQTT_PORT', 1883)
+        # 并发连接上限（超限拒绝新连接，防线程/文件句柄耗尽；≤0 表示不限制）
+        self.mqtt_max_connections = _parse_int('MQTT_MAX_CONNECTIONS', 256)
+
         # CORS 允许的来源
         _cors_raw = os.environ.get('CORS_ORIGINS', '*')
         self.cors_origins = _cors_raw if _cors_raw == '*' else [o.strip() for o in _cors_raw.split(',') if o.strip()]
@@ -335,6 +343,24 @@ class Config:
                 'AUTH_PBKDF2_ITERATIONS', self.auth_pbkdf2_iterations,
                 f'must be <= {PBKDF2_MAX_ITERATIONS} (verify-side hard limit)', 600000)
 
+        # RBAC 权限系统（默认关闭；依赖 AUTH_ENABLED=true——权限检查作用于已认证用户）
+        # 角色/权限模型与装饰器见 flask_server/component/rbac.py，管理接口见 controller/rbac_controller.py
+        self.rbac_enabled = os.environ.get('RBAC_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+        # 新用户注册后自动授予的默认角色（内置注册 'user' 角色；RBAC_ENABLED 启动时校验其存在性）
+        self.rbac_default_role = (os.environ.get('RBAC_DEFAULT_ROLE', 'user') or 'user').strip()
+        # 管理员角色名（内置角色持有通配权限 '*'；RBAC 管理接口以它作为授权依据）
+        self.rbac_admin_role = (os.environ.get('RBAC_ADMIN_ROLE', 'admin') or 'admin').strip()
+
+        # 持久化审计日志（默认开启；配置 SQLALCHEMY_URI 时落库，否则降级为结构化日志行）
+        # 记录登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件，实现见 component/audit.py
+        self.audit_enabled = os.environ.get('AUDIT_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+        # 数据库存储的保留天数：写入时惰性清理过期记录（节流，最多每小时一次）；0 表示永不过期
+        self.audit_retention_days = _parse_int('AUDIT_RETENTION_DAYS', 90)
+        if self.audit_retention_days < 0:
+            # 负数语义不明确（0 已表示永不过期），告警并回退默认
+            self.audit_retention_days = _warn_invalid(
+                'AUDIT_RETENTION_DAYS', self.audit_retention_days, 'must be >= 0', 90)
+
         # Prometheus 指标（/metrics，依赖 prometheus-client，未安装或关闭时自动降级）
         self.metrics_enabled = os.environ.get('METRICS_ENABLED', 'true').lower() in ('1', 'true', 'yes')
         # 多进程指标目录：gunicorn 多 worker 时必须设置（PROMETHEUS_MULTIPROC_DIR），
@@ -455,6 +481,28 @@ class Config:
         # 静态文件存储配置
         self.file_saved_path = os.path.join(self.project_dir, 'storage')
 
+        # 对象存储后端（local=本地文件系统，默认；s3=S3 兼容对象存储，需安装可选依赖 boto3）。
+        # 统一接口见 module/object_storage.py：put/get/delete/exists/list/presigned_url
+        self.storage_backend = (os.environ.get('STORAGE_BACKEND', 'local') or 'local').strip().lower()
+        if self.storage_backend not in ('local', 's3'):
+            # 拼错会静默使用本地存储——用户以为写进了 S3 实际写在本地，数据去向不一致
+            self.storage_backend = _warn_invalid(
+                'STORAGE_BACKEND', self.storage_backend, 'must be local/s3', 'local')
+        # S3 后端配置（STORAGE_BACKEND=s3 时生效；MinIO 等 S3 兼容实现同样适用）
+        # 自定义服务端点（如 http://minio:9000）；留空 = AWS S3
+        self.s3_endpoint_url = os.environ.get('S3_ENDPOINT_URL') or None
+        self.s3_bucket = os.environ.get('S3_BUCKET') or None
+        # 凭据：留空时 boto3 走默认凭据链（IAM 角色 / ~/.aws/credentials / AWS_* 环境变量）
+        self.s3_access_key_id = os.environ.get('S3_ACCESS_KEY_ID') or None
+        self.s3_secret_access_key = os.environ.get('S3_SECRET_ACCESS_KEY') or None
+        self.s3_region = os.environ.get('S3_REGION') or 'us-east-1'
+        # 寻址风格：auto（自定义端点→path-style；AWS→virtual-host）/ path / virtual。
+        # MinIO 等自建端点需要 path-style；AWS S3 推荐 virtual-host
+        self.s3_addressing_style = (os.environ.get('S3_ADDRESSING_STYLE', 'auto') or 'auto').strip().lower()
+        if self.s3_addressing_style not in ('auto', 'path', 'virtual'):
+            self.s3_addressing_style = _warn_invalid(
+                'S3_ADDRESSING_STYLE', self.s3_addressing_style, 'must be auto/path/virtual', 'auto')
+
         # Webui配置
         self.webui_dir = os.path.join(self.project_dir, 'webui')
 
@@ -527,4 +575,3 @@ class ConfigProxy:
 
 # 对外暴露的配置单例（保持 `from ..config import config` 用法不变）
 config = ConfigProxy()
-

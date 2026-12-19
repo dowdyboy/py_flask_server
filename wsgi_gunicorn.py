@@ -105,7 +105,7 @@ def _make_post_worker_init(worker_num):
     master 重新拉起 → **无限重启循环**，HTTP 只剩 1 个 worker 可用。
 
     因此多 worker 时直接跳过协议服务器（只打一条告警），
-    需要 TCP/UDP 时请 WORKER_NUM=1 或将协议服务器独立进程部署。
+    需要 TCP/UDP/MQTT 时请 WORKER_NUM=1 或将协议服务器独立进程部署。
 
     注意：DB 连接池的清理对所有 worker 数都要做（包括单 worker），它是 fork 安全问题，
     与协议服务器无关。
@@ -130,14 +130,17 @@ def _make_post_worker_init(worker_num):
         if worker_num > 1:
             if not warned['multi_worker_skip']:
                 warned['multi_worker_skip'] = True
-                Logger.warn('TCP/UDP protocol servers are not started with multiple gunicorn '
+                Logger.warn('TCP/UDP/MQTT protocol servers are not started with multiple gunicorn '
                             f'workers (workers={worker_num}): same port would conflict. '
                             'Use WORKER_NUM=1 or deploy protocol servers as a separate process.')
             return
         try:
             start_protocol_servers()
-        except OSError as e:
-            # 绑定失败（端口被占/权限不足）不应让 worker 崩溃：记录后继续提供 HTTP 服务
+        except (OSError, RuntimeError) as e:
+            # 启动失败不应让 worker 崩溃：记录后继续提供 HTTP 服务。
+            # OSError = 绑定失败（端口被占/权限不足）；RuntimeError = MQTT 的
+            # fail-fast（amqtt 未安装/启动超时）——两者若穿出钩子都会触发
+            # master 重拉 worker 的崩溃循环（与多 worker 端口冲突同源的危害）。
             Logger.error(f'protocol servers not started in gunicorn worker: {e}')
 
     return _post_worker_init

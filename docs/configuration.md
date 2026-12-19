@@ -45,6 +45,10 @@
 | `UDP_PORT` | `9001` | UDP 监听端口 |
 | `UDP_MAX_MESSAGE_LENGTH` | `65536` | UDP 单数据报大小上限（字节）。超过此大小：**Linux** 上被 recvfrom 缓冲截断后仍交给 handler；**Windows** 上因 `WSAEMSGSIZE` 被丢弃，handler 收不到回调。请按协议最大报文设置 |
 | `UDP_MAX_CONCURRENCY` | `256` | UDP 并发处理数据报上限（每数据报一线程，超限丢弃数据报，防洪泛线程爆炸 DoS；`≤0` 表示不限制） |
+| `MQTT_ENABLED` | `false` | 是否启用 MQTT 协议服务器（MQTT 3.1.1 broker，基于可选依赖 amqtt：`pip install amqtt`；启用即缺依赖时**启动失败**）。详见 [mqtt-server.md](mqtt-server.md) |
+| `MQTT_HOST` | `0.0.0.0` | MQTT 监听地址 |
+| `MQTT_PORT` | `1883` | MQTT 监听端口 |
+| `MQTT_MAX_CONNECTIONS` | `256` | MQTT 并发连接上限（超限拒绝新连接；`≤0` 表示不限制）。空闲/保活按 MQTT 标准 keep_alive×1.5 机制断开 |
 | `CORS_ORIGINS` | `*` | CORS 允许来源，`*` 或逗号分隔列表 |
 | `API_TITLE` | `Flask Server API` | Swagger 文档标题（`/docs`、`/openapi.json`） |
 | `API_VERSION` | `v1` | 接口版本（同时用于 `/api/v1/health` 返回的 version 字段） |
@@ -70,6 +74,13 @@
 | `DB_POOL_TIMEOUT` | `30` | 获取连接超时（秒；须 > 0，否则告警回退 30；仅对 QueuePool 后端生效） |
 | `INIT_SQL_PATH` | _无_ | SQL 初始化脚本文件路径（整体以 `executescript` 执行，兼容存储过程/注释内的分号） |
 | `REDIS_URL` | _无_ | Redis 连接地址，未配置时使用内存缓存 |
+| `STORAGE_BACKEND` | `local` | 对象存储后端：`local`（本地文件系统 `storage/`，默认）/ `s3`（S3 兼容对象存储，需安装可选依赖 `pip install boto3`；拼错告警回退 `local`）。统一接口见 [object-storage.md](object-storage.md) |
+| `S3_ENDPOINT_URL` | _无_ | S3 服务端点（MinIO 等自建服务如 `http://minio:9000`；留空 = AWS S3）。自定义端点自动使用 path-style 寻址 |
+| `S3_BUCKET` | _无_ | S3 桶名（`STORAGE_BACKEND=s3` 时必填，缺失则首次使用即报错） |
+| `S3_ACCESS_KEY_ID` | _无_ | S3 凭据；留空时 boto3 走默认凭据链（IAM 角色 / `~/.aws/credentials` / `AWS_*` 环境变量） |
+| `S3_SECRET_ACCESS_KEY` | _无_ | S3 凭据（与 `S3_ACCESS_KEY_ID` 成对使用；两者都留空才走默认凭据链） |
+| `S3_REGION` | `us-east-1` | S3 区域 |
+| `S3_ADDRESSING_STYLE` | `auto` | 寻址风格：`auto`（自定义端点→`path`；AWS→`virtual`）/ `path` / `virtual`；拼错告警回退 `auto` |
 | `RATE_LIMIT_ENABLED` | `false` | 是否启用接口限流（按 IP+路径 顺延窗口计数） |
 | `RATE_LIMIT_PER_MINUTE` | `60` | 每个 IP+路径 每分钟允许的请求数，超出返回 429。探针/监控端点（/metrics、healthz、readyz、health，含尾斜杠写法）豁免限流；超长路径的计数键自动哈希截断 |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | 可信代理 IP 列表（支持精确 IP 与 CIDR 前缀，如 `172.16.0.0/12` 覆盖 Docker 网关网段）；`get_real_ip` 仅信任来自这些地址的 `X-Forwarded-For`。⚠️ CIDR 内任何主机都可伪造 `X-Forwarded-For`（绕过限流/污染日志），请确保网段内仅含可信服务 |
@@ -82,6 +93,11 @@
 | `AUTH_LOGIN_MAX_FAILS` | `5` | 登录防爆破：同一 (用户名, 来源 IP) 连续失败次数阈值 |
 | `AUTH_LOGIN_LOCK_SECONDS` | `300` | 登录防爆破：达阈值后的锁定秒数（锁定键按 (用户名, IP) 隔离，避免他人故意打错密码锁死账号） |
 | `AUTH_PBKDF2_ITERATIONS` | `600000` | 密码哈希 PBKDF2-HMAC-SHA256 迭代次数（新哈希写入用；校验以哈希串内记录的迭代次数为准，可平滑升级）。`<10000` 告警回退默认；**`>1_000_000` 同样告警回退**（`config.PBKDF2_MAX_ITERATIONS` 与校验侧 `DataEncryptUtil.verify_pbkdf2` 共用同一上限——超过它的新哈希永远无法通过校验，会导致所有登录 401） |
+| `RBAC_ENABLED` | `false` | 是否启用 RBAC 权限系统（依赖 `AUTH_ENABLED=true`，否则启动失败）。角色/权限模型、`@require_perm`/`@require_roles` 装饰器与管理接口，详见 [rbac.md](rbac.md) |
+| `RBAC_DEFAULT_ROLE` | `user` | 新用户注册后自动授予的默认角色（启动时确保存在；空权限） |
+| `RBAC_ADMIN_ROLE` | `admin` | 管理员角色名（内置角色，持通配权限 `'*'`；RBAC 管理接口以 `rbac:manage` 权限为准，默认只有 admin 覆盖） |
+| `AUDIT_ENABLED` | `true` | 是否记录审计日志（登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件）。配置 `SQLALCHEMY_URI` 时落库 `audit_log` 表，否则降级为结构化日志行（`[AUDIT]` 前缀），详见 [audit.md](audit.md) |
+| `AUDIT_RETENTION_DAYS` | `90` | 数据库审计记录保留天数（写入时惰性清理，节流最多每小时一次；`0` = 永不过期；负数告警回退默认） |
 | `METRICS_ENABLED` | `true` | 是否启用 Prometheus 指标（`/metrics`） |
 | `PROMETHEUS_MULTIPROC_DIR` | _无_ | 多进程指标目录。gunicorn 多 worker 时**必须设置**（指向一个目录），否则 `/metrics` 只返回被刮到的那个 worker 的数据；目录不存在会自动创建 |
 | `WORKER_NUM` | `4` | gunicorn worker 数（仅 `wsgi_gunicorn.py` 生效）。`wsgi.py` / `server.py` 会显式给启动 banner 传 `worker_num=1`，单进程运行不再读此值而误报多 worker 告警 |

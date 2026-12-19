@@ -2,7 +2,11 @@
 # 用户/文章等模型样例可参考 examples/model/
 
 from .user import UserPO
+from .role import RolePO, UserRolePO
+from .audit_log import AuditPO
 
 __all__ = [
     'UserPO',
+    'RolePO', 'UserRolePO',
+    'AuditPO',
 ]

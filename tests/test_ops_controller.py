@@ -67,11 +67,40 @@ class TestSchedulerEndpoint:
         assert data['registered'] == ['demo_job']
 
 
+class TestMqttStatusEndpoint:
+    def test_reports_not_running_when_disabled(self, client):
+        # 测试进程没有运行 MQTT broker：running=False + 配置说明（端点本身正常）
+        resp = client.get('/api/v1/ops/mqtt')
+        assert resp.status_code == 200
+        data = resp.get_json()['data']
+        assert data['running'] is False
+        assert data['enabled'] is False
+        assert 'note' in data
+
+    def test_running_snapshot(self, client, monkeypatch):
+        from flask_server.module import mqtt_server
+
+        class _FakeBroker:
+            sessions = {'c1': (object(), object())}
+            subscriptions = {'t/+': [(object(), 0)]}
+            retained_messages = {'t/retained': object()}
+
+        monkeypatch.setattr(mqtt_server, '_broker', _FakeBroker())
+        monkeypatch.setattr(mqtt_server, '_loop', None)
+        resp = client.get('/api/v1/ops/mqtt')
+        data = resp.get_json()['data']
+        assert data['running'] is True
+        assert data['connections'] == 1
+        assert data['subscriptions'] == 1
+        assert data['retained'] == 1
+
+
 class TestOpsAuthAndSpec:
     def test_openapi_declares_ops_paths(self, client):
         spec = client.get('/openapi.json').get_json()
         assert '/api/v1/ops/queue' in spec['paths']
         assert '/api/v1/ops/scheduler' in spec['paths']
+        assert '/api/v1/ops/mqtt' in spec['paths']
 
     def test_requires_token_when_auth_enabled(self):
         # AUTH_ENABLED=true 时 ops 不在豁免列表：无 token 一律 401（统一错误格式）

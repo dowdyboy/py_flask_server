@@ -1,10 +1,11 @@
 # SHA256 校验（在部署包根目录执行： sha256sum -c SHA256SUMS）
 # 2026-12-19 更新：wheels 重新打包为 25 个（对齐当前代码的依赖；不含 cryptography）；runtime 未变
-4423e8b7900909ea6c9a1a6e74713c4b6dff5dcd309378ffce279b1e5c00d0ef  runtime/cpython-3.11.18+20261110-armv7-unknown-linux-gnueabihf-install_only.tar.gz
 24d8051af161782e0743af1b04a152d007bad9772b2bca67b7ec1e8ceeb3910d  wheels/Flask_Migrate-4.1.0-py3-none-any.whl
 06d8ba9d04558022f5395e9317de03d270f3dced49cee01f89fe7a13c26f14bc  wheels/alembic-1.18.5-py3-none-any.whl
 8ff23e0de9a0ceb62ff70047241126315bd17b8d0565a567934c0156f4ddbb43  wheels/apispec-6.10.0-py3-none-any.whl
 ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc  wheels/blinker-1.9.0-py3-none-any.whl
+2c409a88c1da3402fbd6d0db87dc4bd77d0815b4ae95f9dc8a79cd7164900b82  wheels/boto3-1.45.5-py3-none-any.whl
+61c8dfd2c779b772305c3abb41f070424215eec602fb6ef2449ae5843982c3e4  wheels/botocore-1.45.5-py3-none-any.whl
 981153a64e25f12d547d3426c367a4857371575ee7ad18df2a6183ab0545b2a6  wheels/click-8.3.1-py3-none-any.whl
 ca1d8112ec8a6158cc29ea4858963350011b5c846a414cdb7a954aa9e967d03c  wheels/flask-3.1.2-py3-none-any.whl
 e57544d415dfd7da89a9564e1e3a9e515042df76e12130641ca6f3f2f03b699a  wheels/flask_cors-6.0.2-py3-none-any.whl
@@ -12,6 +13,7 @@ e57544d415dfd7da89a9564e1e3a9e515042df76e12130641ca6f3f2f03b699a  wheels/flask_c
 4ba4be7f419dc72f4efd8802d69974803c37259dd42f3913b0dcf75c9447e0a0  wheels/flask_sqlalchemy-3.1.1-py3-none-any.whl
 c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef  wheels/itsdangerous-2.2.0-py3-none-any.whl
 85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67  wheels/jinja2-3.1.6-py3-none-any.whl
+a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64  wheels/jmespath-1.1.0-py3-none-any.whl
 8f61569480282dbf557145ce441e4ba888be453c30989f879f0d652e39f53ea9  wheels/mako-1.3.12-py3-none-any.whl
 befb4158af32106b9a93db8d6d1d1cbbd418c0d5aca0cabb7b1780abf0c89169  wheels/markupsafe-3.0.4-cp311-cp311-manylinux2014_armv7l.manylinux_2_17_armv7l.manylinux_2_31_armv7l.whl
 013fa8a3c4c276c24d26d84ce934dc964e2aa794345a0f8c7e5a7191482c8a73  wheels/marshmallow-3.26.2-py3-none-any.whl
@@ -19,10 +21,14 @@ befb4158af32106b9a93db8d6d1d1cbbd418c0d5aca0cabb7b1780abf0c89169  wheels/markups
 fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6  wheels/prometheus_client-0.26.0-py3-none-any.whl
 66adcc2aff09b3f1bbd95fc1e1577df8ac8723c978552fd43304c8a290ac5728  wheels/pyjwt-2.13.0-py3-none-any.whl
 e6b1d89711dd51f8f74b1631fe08f039e7d76cf67a42a323d3178f0f25762ed9  wheels/pymysql-1.1.2-py3-none-any.whl
+a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427  wheels/python_dateutil-2.9.0.post0-py2.py3-none-any.whl
 1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a  wheels/python_dotenv-1.2.2-py3-none-any.whl
 dc1909bd24669cc31b5f67a039700b16ec30571096c5f1f0d9d2324bff31af97  wheels/redis-5.3.1-py3-none-any.whl
+9c2dbe1969cf080cbe1da01a99e96875c790dd4c98cfcc87b6f78a88b7b1d34b  wheels/s3transfer-0.19.4-py3-none-any.whl
+4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274  wheels/six-1.17.0-py2.py3-none-any.whl
 f9c11766e7e7c0a2767dda5acb006a118640c9fc0a4104214b96269bfb78399e  wheels/sqlalchemy-2.0.46-py3-none-any.whl
 f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548  wheels/typing_extensions-4.15.0-py3-none-any.whl
+bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4  wheels/urllib3-2.6.3-py3-none-any.whl
 c56d67fd6e87c2ee598b76abdd4e96cfad1f24cacdea5078d382b1f9d7b5ed2e  wheels/waitress-3.0.2-py3-none-any.whl
 a184aed9d2509e6e14ab99ee3e9dc3a614c7070affe94cd4dfdb0d002e0a6e5f  wheels/webargs-8.7.1-py3-none-any.whl
 5111e36e91086ece91f93268bb39b4a35c1e6f1feac762c9c822ded0a4e322dc  wheels/werkzeug-3.1.5-py3-none-any.whl

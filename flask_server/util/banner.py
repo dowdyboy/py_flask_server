@@ -18,11 +18,15 @@ def build_banner():
         f'  DATABASE   : {_db_desc()}',
         f'  REDIS      : {_status(config.redis_url is not None)}',
         f'  AUTH       : {_status(config.auth_enabled, f"store={config.auth_store}")}',
+        f'  RBAC       : {_status(config.rbac_enabled, f"default={config.rbac_default_role}")}',
+        f'  AUDIT      : {_status(config.audit_enabled, f"retention={config.audit_retention_days}d")}',
         f'  METRICS    : {_status(config.metrics_enabled, "/metrics")}',
         f'  RATE LIMIT : {_status(config.rate_limit_enabled, f"{config.rate_limit_per_minute}/min per IP+path store={config.rate_limit_store}")}',
         f'  SOCKETIO   : {_status(config.socketio_enabled, f"async={config.socketio_async_mode}")}',
         f'  TCP        : {_status(config.tcp_enabled, f"{config.tcp_host}:{config.tcp_port}")}',
         f'  UDP        : {_status(config.udp_enabled, f"{config.udp_host}:{config.udp_port}")}',
+        f'  MQTT       : {_status(config.mqtt_enabled, f"{config.mqtt_host}:{config.mqtt_port}")}',
+        f'  STORAGE    : {config.storage_backend}',
         f'  TASK QUEUE : {_task_queue_desc()}',
         f'  SCHEDULER  : {_scheduler_desc()}',
         '└────────────────────────────────────────────────────────────────────────┘',
@@ -99,8 +103,9 @@ def check_production_config(worker_num=None):
     if config.rate_limit_enabled and config.rate_limit_store == 'redis' and not config.redis_url:
         warnings.append('RATE_LIMIT_STORE=redis 但未配置 REDIS_URL：限流计数会退化为进程内内存，'
                         '多实例/多 worker 下实际配额是单实例的 N 倍')
-    if _multi_worker(worker_num) and (config.tcp_enabled or config.udp_enabled):
-        warnings.append('TCP/UDP 协议服务器每进程绑定同一端口：多 worker 部署会端口冲突，'
+    if _multi_worker(worker_num) and (config.tcp_enabled or config.udp_enabled
+                                       or config.mqtt_enabled):
+        warnings.append('TCP/UDP/MQTT 协议服务器每进程绑定同一端口：多 worker 部署会端口冲突，'
                         '请设置 WORKER_NUM=1 或将协议服务器独立进程部署')
     if _multi_worker(worker_num) and config.log_to_file:
         warnings.append('多 worker 写同一日志文件存在轮转竞态（可能丢行/损坏），'
@@ -116,6 +121,20 @@ def check_production_config(worker_num=None):
     if config.scheduler_embedded and config.scheduler_execution == 'queue' and not config.redis_url:
         warnings.append('SCHEDULER_EMBEDDED=true 且 SCHEDULER_EXECUTION=queue 但未配置 REDIS_URL：'
                         'queue 模式依赖 Redis 入队，内嵌调度器会启动失败并降级为不启动')
+    if config.rbac_enabled and config.auth_store == 'memory' and _multi_worker(worker_num):
+        warnings.append('RBAC_ENABLED=true 且 AUTH_STORE=memory：角色分配为进程内，多 worker 下'
+                        'A worker 授予的角色在 B worker 不存在（权限判定不一致），'
+                        '建议 AUTH_STORE=sqlalchemy 持久化用户与角色数据')
+    if config.storage_backend == 's3' and not config.s3_bucket:
+        warnings.append('STORAGE_BACKEND=s3 但未配置 S3_BUCKET：首次对象存储操作将失败'
+                        '（fail-fast）；请配置 S3_BUCKET 及端点/凭据')
+    if config.mqtt_enabled:
+        # amqtt 缺失时协议服务器启动即失败（fail-fast）；gunicorn 单 worker 下该异常
+        # 已被 post_worker_init 兜住（不崩溃循环），但 broker 不会监听——提前告警
+        from flask_server.module.mqtt_server import _AMQTT_AVAILABLE
+        if not _AMQTT_AVAILABLE:
+            warnings.append('MQTT_ENABLED=true 但可选依赖 amqtt 未安装：协议服务器启动将失败'
+                            '（pip install amqtt 或 pip install ".[mqtt]"）')
     if _multi_worker(worker_num) and config.snowflake_worker_id is None:
         # worker_id 派生只有 32 个槽，撞号概率按生日问题上升：2 副本≈3%、4 副本≈18%、
         # 8 副本≈61%。撞号且同毫秒发号 → 完全相同的 ID → 主键冲突/覆盖。

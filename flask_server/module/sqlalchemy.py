@@ -3,7 +3,9 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from ..config import config
 from ..util import Logger, CommonUtil
-from .container import DB_EXT_KEY, MIGRATE_EXT_KEY
+import threading
+
+from .container import DB_EXT_KEY, MIGRATE_EXT_KEY, get_db
 
 
 # 使用SQLAlchemy作为数据库访问层，具体使用参考sqlalchemy库
@@ -142,6 +144,46 @@ def init_Migrate(app):
 def sqlalchemy():
     global db
     return db
+
+
+# 占位模型惰性重载：每个 po 模块一把锁（与 component/auth.py 的 UserPO 重载同模式，
+# 供 rbac/audit 存储复用；UserPO 仍由 auth.py 自己的 _get_po 管理）
+_po_reload_locks: dict = {}
+_po_locks_guard = threading.Lock()
+
+
+def load_po(module_name: str, class_name: str):
+    """按'模块路径 + 类名'取 ORM 模型类，占位模型惰性重绑。
+
+    model/po/*.py 在 db 未就绪时导入定义的是占位类；模块先于 DB 配置被导入时，
+    import 缓存里只有占位类，需要 importlib.reload 重执行模块代码（此时
+    sqlalchemy() 已返回真实 db，类变成绑定当前库的 ORM 模型）。重载后仍是占位类
+    说明 DB 确实未就绪，抛 RuntimeError 给出明确原因，而不是等到 `.query` 时
+    AttributeError → 500。
+    """
+    import importlib
+
+    with _po_locks_guard:
+        lock = _po_reload_locks.setdefault(module_name, threading.Lock())
+
+    def _bound():
+        mod = importlib.import_module(module_name)
+        db_ = get_db(default=db)
+        # 不能用 hasattr(cls, 'query') 判断：Flask-SQLAlchemy 的 query 是描述符，
+        # app 上下文外访问会抛 RuntimeError（本函数常在请求上下文外被调用）
+        cls = getattr(mod, class_name, None)
+        return db_ is not None and isinstance(cls, type) and issubclass(cls, db_.Model)
+
+    if _bound():
+        return getattr(importlib.import_module(module_name), class_name)
+    with lock:
+        if not _bound():      # 等锁期间可能已被其它线程重载
+            importlib.reload(importlib.import_module(module_name))
+    if not _bound():
+        raise RuntimeError(
+            f'{class_name} 仍是占位模型：SQLAlchemy 未就绪'
+            '（请配置 SQLALCHEMY_URI，并确保 create_app/init_SQLAlchemy 已执行）')
+    return getattr(importlib.import_module(module_name), class_name)
 
 
 # 获取Migrate对象

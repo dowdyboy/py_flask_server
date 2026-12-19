@@ -31,7 +31,7 @@ deployments/armv7/
 ├── runtime/
 │   └── cpython-3.11.18+...-armv7-...-install_only.tar.gz   Python 运行时（44MB）
 ├── wheels/
-│   └── *.whl                                    25 个依赖（3.5MB）
+│   └── *.whl                                    32 个依赖（3.5MB + S3 组件 ~11MB；MQTT 组件 armv7 无 wheel，见第 15 节）
 ├── scripts/
 │   └── pyflask                                  SysV init 服务脚本
 ├── config/
@@ -544,3 +544,32 @@ sha256sum runtime/*.tar.gz wheels/*.whl > SHA256SUMS
 换 aarch64 板子（如 ZynqMP）同理，把 `armv7` 换成 `aarch64`，
 Python 包换成 `aarch64-unknown-linux-gnu`（aarch64 的 wheel 覆盖更全，
 cryptography 等通常也有，可按需加回 lock）。
+
+---
+
+## 15. 可选组件（S3 对象存储）
+
+离线包已内置 S3 对象存储后端的完整依赖闭包（boto3 及 botocore/urllib3 等 7 包，
+**全部纯 Python wheel**，`requirements.lock.txt` 末尾条目，install.sh 一并安装）——
+**不启用时零影响**（不会被 import，仅占包体积约 11MB）。
+
+```bash
+# /opt/pyflask/app/.env
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=http://127.0.0.1:9000    # 板内/内网 MinIO；AWS S3 则留空
+S3_BUCKET=app-files
+S3_ACCESS_KEY_ID=你的ak
+S3_SECRET_ACCESS_KEY=你的sk
+```
+
+改完重启服务生效。功能细节见仓库文档 `docs/object-storage.md`。
+
+**MQTT 协议服务器在 armv7 包中未内置**：amqtt 的原生依赖（psutil /
+argon2-cffi-bindings / PyYAML / pydantic_core）在 PyPI 没有 armv7 wheel。
+需要 MQTT 时二选一：
+
+1. 板上编译安装（需要 gcc 等构建工具链；联网 `pip install amqtt` 或本地源码安装）
+2. 换用 [aarch64 部署包](../aarch64/README.md)（树莓派 3B 可装 64 位系统获得 aarch64）
+
+**不需要 S3 时如何瘦身**：从 `requirements.lock.txt` 删除 boto3 条目组，重跑
+`python scripts/build_deploy_package.py --arch armv7` 重新打包即可。

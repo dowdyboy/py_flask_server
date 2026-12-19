@@ -6,6 +6,9 @@
 #
 # 注册顺序即 before_request 执行顺序：限流 → 认证 → 指标计时。
 # 限流必须在认证之前（未登录请求也要受限流保护，防爆破）。
+# RBAC 在认证之后装配（init_rbac 校验 AUTH_ENABLED 并预置角色存储；无 before_request 钩子，
+# 权限检查发生在视图层 @require_perm/@require_roles 装饰器）。审计（audit）是被动服务，
+# 由 auth/rbac 在动作处直接调用，无需装配钩子。
 #
 # 注意"指标计时"这一项的语义：Flask 在任一 before_request 返回非 None 时短路后续钩子，
 # 所以被限流/认证拦下的请求（429/401）不会执行 metrics_start_timer —— 它们会进入
@@ -14,7 +17,9 @@
 
 from . import interceptor  # noqa: F401  拦截器占位文件（纯注释，无副作用）
 from . import rate_limit
+from . import audit
 from . import auth
+from . import rbac
 from . import metrics
 
 
@@ -27,13 +32,16 @@ def init_components(app, cfg=None):
     """
     rate_limit.init_rate_limit(app, cfg)
     auth.init_auth(app, cfg)
+    rbac.init_rbac(app, cfg)
     metrics.init_metrics(app, cfg)
 
 
 __all__ = [
     'interceptor',
     'rate_limit',
+    'audit',
     'auth',
+    'rbac',
     'metrics',
     'init_components',
 ]

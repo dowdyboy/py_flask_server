@@ -40,7 +40,7 @@ deployments/aarch64/
 ├── runtime/
 │   └── cpython-3.11.18+...-aarch64-...-install_only.tar.gz   Python 运行时
 ├── wheels/
-│   └── *.whl                                    29 个依赖
+│   └── *.whl                                    44 个依赖（含可选 S3/MQTT 组件闭包，见第 15 节）
 ├── scripts/
 │   └── pyflask.service                          systemd 服务模板
 ├── config/
@@ -472,3 +472,34 @@ sha256sum runtime/*.tar.gz wheels/*.whl > SHA256SUMS
 
 换 32 位板子（如树莓派 3B 装 32 位系统）请用 [armv7 包](../armv7/README.md)
 的 `--platform ...armv7l` 参数重新打包，不要改本包。
+
+---
+
+## 15. 可选组件（S3 对象存储 / MQTT 服务器）
+
+离线包已内置两个可选功能的完整依赖闭包（`requirements.lock.txt` 末尾两组条目，
+install.sh 会一并安装）——**不启用时零影响**（不会被 import，仅占包体积）。
+
+| 组件 | 启用方式 | 依赖 | 板端配置 |
+|---|---|---|---|
+| S3 对象存储后端 | `STORAGE_BACKEND=s3` | boto3（纯 Python）+ 闭包 7 包 | `S3_ENDPOINT_URL` / `S3_BUCKET` / 凭据，见 `config/env.example` |
+| MQTT 协议服务器 | `MQTT_ENABLED=true` | amqtt + 闭包 20 包（含 pydantic_core 等 aarch64 原生 wheel） | `MQTT_HOST` / `MQTT_PORT` / `MQTT_MAX_CONNECTIONS` |
+
+典型组合（树莓派 + 板内 MinIO + 设备 MQTT 接入）：
+
+```bash
+# /opt/pyflask/app/.env
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=http://127.0.0.1:9000    # 板内 MinIO（或内网其他机器）
+S3_BUCKET=app-files
+S3_ACCESS_KEY_ID=你的ak
+S3_SECRET_ACCESS_KEY=你的sk
+MQTT_ENABLED=true
+MQTT_MAX_CONNECTIONS=256                 # 每连接一个分发线程，树莓派建议 ≤256
+```
+
+改完 `systemctl restart pyflask` 生效。功能细节见仓库文档：
+`docs/object-storage.md`、`docs/mqtt-server.md`。
+
+**不需要时如何瘦身**：从 `requirements.lock.txt` 删除对应条目组，重跑
+`python scripts/build_deploy_package.py --arch aarch64` 重新打包即可。

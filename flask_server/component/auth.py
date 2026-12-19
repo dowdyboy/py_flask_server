@@ -8,6 +8,7 @@ from ..config import config, CONFIG_EXT_KEY
 from ..module import memory_cache, redis_cache
 from ..util import DataEncryptUtil, RandomGenerator, CommonUtil, Logger, GraceResult, ErrorCode
 from . import metrics
+from .audit import AuditService, RESULT_DENIED, RESULT_FAILURE
 
 # 认证模块骨架
 #
@@ -447,6 +448,10 @@ class AuthService:
         passwd_hash = DataEncryptUtil.pbkdf2_hmac(password)
         uid = store.create(username, passwd_hash)
         Logger.info(f'AuthService register: uid={uid}, username={username}')
+        # RBAC：新用户自动授予默认角色（RBAC_ENABLED=false 时静默跳过）
+        from .rbac import RBACService
+        RBACService.assign_default_role(uid)
+        AuditService.record('auth.register', uid=uid, username=username)
         return uid
 
     @classmethod
@@ -521,6 +526,8 @@ class AuthService:
             Logger.warn(f'AuthService login blocked (locked): {username} ip={client_ip}')
             # 只计数不按用户名/IP 打标签：账号信息不适合进指标，且会造成高基数
             metrics.inc_login_locked()
+            AuditService.record('auth.login', username=username, resource=client_ip,
+                                result=RESULT_DENIED)
             return None, 'locked'
         store = cls._get_store()
         user = store.get_by_username(username)
@@ -528,9 +535,13 @@ class AuthService:
             # 时序均衡：用户不存在也执行等价 PBKDF2 校验（防用户名枚举时序侧信道）
             DataEncryptUtil.verify_pbkdf2(password, _dummy_password_hash())
             cls._record_login_fail(username, client_ip)
+            AuditService.record('auth.login', username=username, resource=client_ip,
+                                result=RESULT_FAILURE)
             return None, 'invalid'
         if not DataEncryptUtil.verify_pbkdf2(password, user.passwd):
             cls._record_login_fail(username, client_ip)
+            AuditService.record('auth.login', uid=user.uid, username=username,
+                                resource=client_ip, result=RESULT_FAILURE)
             return None, 'invalid'
         cls._clear_login_fail(username, client_ip)
         access = RandomGenerator.secrets_token(32)
@@ -539,6 +550,7 @@ class AuthService:
         _cache_set(f'{_REFRESH_TOKEN_KEY_PREFIX}{refresh}', user.uid, ttl=config.auth_refresh_token_ttl)
         _remember_issued_tokens(user.uid, access, refresh)
         Logger.info(f'AuthService login: uid={user.uid}')
+        AuditService.record('auth.login', uid=user.uid, username=username)
         return (access, refresh), None
 
     @classmethod
@@ -560,6 +572,8 @@ class AuthService:
                 Logger.warn(f'AuthService refresh token reuse detected for uid={replayed_uid}; '
                             'revoking all sessions of this user')
                 _revoke_all_tokens(replayed_uid)
+                AuditService.record('auth.token_refresh', uid=replayed_uid,
+                                    result=RESULT_DENIED, detail={'reason': 'reuse_detected'})
             return None
         # 记录"该 refresh 已被使用"，用于识别后续重放（窗口取 access token TTL 的较小值）
         _cache_set(used_key, uid, ttl=300)
@@ -575,6 +589,7 @@ class AuthService:
         _forget_issued_token(uid, refresh_token, _USER_REFRESH_KEY_PREFIX)
         _remember_issued_tokens(uid, access, new_refresh)
         Logger.info(f'AuthService refresh: uid={uid}')
+        AuditService.record('auth.token_refresh', uid=uid)
         return access, new_refresh
 
     @classmethod
@@ -591,6 +606,7 @@ class AuthService:
             uid = _cache_get(f'{_TOKEN_KEY_PREFIX}{token}')
             _cache_delete(f'{_TOKEN_KEY_PREFIX}{token}', what='access token')
             _forget_issued_token(uid, token, _USER_ACCESS_KEY_PREFIX)
+            AuditService.record('auth.logout', uid=uid)
         if refresh_token:
             uid = _cache_get(f'{_REFRESH_TOKEN_KEY_PREFIX}{refresh_token}')
             _cache_delete(f'{_REFRESH_TOKEN_KEY_PREFIX}{refresh_token}', what='refresh token')
@@ -603,6 +619,7 @@ class AuthService:
             return
         _revoke_all_tokens(uid)
         Logger.info(f'AuthService logout all sessions: uid={uid}')
+        AuditService.record('auth.logout_all', uid=uid)
 
     @classmethod
     def change_password(cls, username, old_password, new_password):
@@ -619,6 +636,8 @@ class AuthService:
             DataEncryptUtil.verify_pbkdf2(old_password, _dummy_password_hash())
             return False, 'not_found'
         if not DataEncryptUtil.verify_pbkdf2(old_password, user.passwd):
+            AuditService.record('auth.password_change', uid=user.uid, username=username,
+                                result=RESULT_FAILURE)
             return False, 'invalid'
         update = getattr(store, 'update_password', None)
         if update is None:
@@ -628,6 +647,7 @@ class AuthService:
             return False, 'not_found'
         _revoke_all_tokens(user.uid)
         Logger.info(f'AuthService password changed: uid={user.uid}')
+        AuditService.record('auth.password_change', uid=user.uid, username=username)
         return True, None
 
     @classmethod

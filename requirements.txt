@@ -40,6 +40,13 @@ waitress>=3.0.2,<4.0
 # simple-websocket>=1.0.0,<2.0
 # eventlet>=0.36.0,<1.0  # 高并发 WebSocket 时启用（设 SOCKETIO_ASYNC_MODE=eventlet）
 
+# 可选：对象存储 S3 后端（设 STORAGE_BACKEND=s3 启用；纯 Python，全架构 wheel 含 ARM）
+# boto3>=1.35,<2.0
+
+# 可选：MQTT 协议服务器（设 MQTT_ENABLED=true 启用；MQTT 3.1.1 broker。含依赖闭包
+# 全部有 armv7l/aarch64 wheel，ARM 离线部署见 docs/mqtt-server.md）
+# amqtt>=0.12.2,<0.13
+
 # 可选：生产多进程/WebSocket 部署（Linux，Windows 不支持 gunicorn）
 # gunicorn>=23.0.0,<24.0
 # eventlet>=0.36.0,<1.0  # WebSocket 支持（SOCKETIO_ASYNC_MODE=eventlet）

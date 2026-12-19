@@ -6,6 +6,8 @@ from .container import get_db
 from .redis_cache import redis_cache
 from .tcp_server import tcp_server
 from .udp_server import udp_server
+from .object_storage import object_storage, StorageError
+from .mqtt_server import mqtt_server
 from .task_queue import (
     TaskQueueUnavailable, TaskNotFound, enqueue_task, get_task_queue,
     get_task_status, registry as task_registry, task_queue_stats,
@@ -28,6 +30,8 @@ __all__ = [
     'get_db',
     'redis_cache',
     'tcp_server', 'udp_server',
+    'object_storage', 'StorageError',
+    'mqtt_server',
     'start_protocol_servers', 'stop_protocol_servers', 'start_embedded_task_worker',
     # 任务声明装饰器刻意不从这里导出：`task` 与子包 `flask_server.task` 同名，
     # 经 `from .module import *` 会在包属性上互相覆盖。规范写法：
@@ -52,8 +56,11 @@ def start_protocol_servers():
     """
     from ..util import Logger
     started: list = []
+    # 回滚映射：名称 → 服务器实例（start 部分成功后逐个 stop 再上抛）。
+    # 注解为 dict（值 Any）：三个服务器类无公共基类带 stop()，不注解时 mypy 推断为 object
+    servers: dict = {'tcp': tcp_server, 'udp': udp_server, 'mqtt': mqtt_server}
     try:
-        if not (config.tcp_enabled or config.udp_enabled):
+        if not (config.tcp_enabled or config.udp_enabled or config.mqtt_enabled):
             return started
         # 0.8：`import flask_server` 不再加载 handler；协议服务器启动时显式扫描一次
         from ..handler import auto_import_handlers
@@ -62,11 +69,16 @@ def start_protocol_servers():
             started.append('tcp')
         if config.udp_enabled and udp_server.start():
             started.append('udp')
+        if config.mqtt_enabled:
+            # amqtt 依赖缺失时 start() 抛 RuntimeError（fail-fast：用户显式启用了
+            # 协议服务器，静默不监听比启动失败更危险）；回滚逻辑统一处理
+            if mqtt_server.start():
+                started.append('mqtt')
     except BaseException:
-        # 部分成功不做回滚时，TCP 已在监听而 UDP bind 失败会把异常抛给入口，
-        # 进程带着一个"半启动"的协议服务器退出。先回滚已启动的再上抛。
+        # 部分成功不做回滚时，已监听的服务器会把异常抛给入口，
+        # 进程带着"半启动"的协议服务器退出。先回滚已启动的再上抛。
         for name in started:
-            (tcp_server if name == 'tcp' else udp_server).stop()
+            servers[name].stop()
         Logger.error(f'protocol servers start failed, rolled back: {", ".join(started) or "none"}')
         raise
     if started:
@@ -76,6 +88,7 @@ def start_protocol_servers():
 
 def stop_protocol_servers():
     """停止所有协议服务器（幂等；入口优雅关闭时调用，atexit 亦有兜底）"""
+    mqtt_server.stop()
     tcp_server.stop()
     udp_server.stop()
 

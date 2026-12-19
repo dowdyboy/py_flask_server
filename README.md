@@ -7,12 +7,16 @@
 - 📐 **分层架构**：Controller-Service-Model-Module，目录即约定
 - ⚡ **零注册接口**：在 `controller/` 新建文件定义 `blp`，路由自动注册
 - 🔌 **TCP/UDP 协议服务器**：在 `handler/` 新建文件注册装饰器处理器即接收 TCP/UDP 消息（分隔符/固定长度/帧头帧尾/raw 四种定界；**UDP** 返回 bytes 自动回发，**TCP** 需在处理器里自行 `conn.sendall`）
+- 📡 **MQTT 协议服务器**（可选依赖 amqtt）：同一套 handler 风格接入 MQTT 3.1.1 设备——QoS 0/1/2、主题通配、retained、遗嘱、认证钩子、服务端线程安全发布；每连接串行分发保消息时序（详见 [mqtt-server.md](docs/mqtt-server.md)）
 - 🧵 **后台任务队列**：`task/` 建文件定义任务即自动发现；Redis Streams 持久化、重试退避、死信、状态查询、死信重放 CLI
 - ⏰ **定时任务调度器**：`task/` 建文件用 `@scheduled` 声明 cron/固定间隔计划即生效；
   有 Redis 入队交 worker 执行（复用重试/死信），无 Redis 在调度器进程内直接执行；
   Redis 触发锁保证多实例同一触发至多执行一次，错过触发按宽限期补执行
 - ✅ **参数校验 + Swagger**：flask-smorest 自动校验入参并生成 `/docs` 文档；OpenAPI 声明 `X-AUTH-TOKEN` 安全方案
 - 🔐 **认证骨架**：注册/登录/双 Token/改密/登出所有设备/refresh 重用检测（默认关闭，一键开启）
+- 🛡️ **RBAC 权限系统**：角色→权限（支持 `resource:*`/`*` 通配）、`@require_perm`/`@require_roles` 装饰器、角色管理接口、首个注册用户自动成管理员的 bootstrap、越权自动审计（详见 [rbac.md](docs/rbac.md)）
+- 📝 **持久化审计日志**：登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件落库（无数据库时自动降级结构化日志），保留策略惰性清理，分页查询接口（详见 [audit.md](docs/audit.md)）
+- 🗃️ **对象存储**：统一 put/get/delete/exists/list/presigned_url 接口，本地文件系统 / S3 兼容（AWS S3、MinIO，可选依赖 boto3）双后端，key 安全校验内置（详见 [object-storage.md](docs/object-storage.md)）
 - 📄 **HTTP 约定**：统一响应 + 错误码枚举、分页工具（`paginate` + `PageSchema`）、ETag/304、
   `X-RateLimit-*` 配额头
 - 📊 **可观测性**：request_id 全链路、JSON 日志（`Logger.debug/info/warn/error/exception`，
@@ -70,7 +74,7 @@ py_flask_server/
 │   └── util/                  # 工具：日志 / 加密 / ID / 异步任务 / banner
 ├── examples/                  # 可运行的教学样例（含 api.http 测试集）
 ├── scripts/                   # 脚手架 / 迁移 / 任务消费者 / 冒烟与压测脚本
-├── tests/                     # 859 个用例（门槛 85%；实测 92.62%）
+├── tests/                     # 973 个用例（门槛 85%；实测 90.12%）
 ├── webui/                     # 静态前端（webui_controller 提供页面与静态资源）
 ├── storage/                   # 上传文件根目录（运行期生成，勿提交）
 ├── deployments/               # ARMv7/aarch64 等离线部署资料
@@ -82,7 +86,7 @@ py_flask_server/
 └── server.py / wsgi.py / wsgi_gunicorn.py   # 三个启动入口
 ```
 
-> 覆盖率快照（2026-12-19）：`pytest tests/ --cov=flask_server --cov=wsgi --cov-report=term` 实测 **92.62%**（门槛 85%）。859 个用例中 6 个默认跳过——1 个依赖可选包 Flask-SocketIO，5 个是需真实 Redis 的 `redis_live` 用例（CI 的 `test-redis` job 会跑它们）。
+> 覆盖率快照（2026-12-19）：`pytest tests/ --cov=flask_server --cov=wsgi --cov-report=term` 实测 **90.30%**（门槛 85%）。965 个用例中 6 个默认跳过——1 个依赖可选包 Flask-SocketIO，5 个是需真实 Redis 的 `redis_live` 用例（CI 的 `test-redis` job 会跑它们）。S3 后端测试需可选依赖 boto3、MQTT 测试需可选依赖 amqtt（requirements-dev.txt 已含，CI 全量执行；缺失时自动跳过）。
 
 ## 🔧 常用命令
 
@@ -109,6 +113,11 @@ python scripts/scaffold.py my_project   # 生成新项目
 | [快速上手与教程](docs/getting-started.md) | 从零创建第一个完整接口（DB/校验/文档全流程） |
 | [配置说明](docs/configuration.md) | 环境变量表、APP_ENV 预设档、依赖说明 |
 | [TCP/UDP 协议服务器](docs/protocol-servers.md) | 在 handler/ 注册处理器接收 TCP/UDP 消息（帧格式/回发/部署注意） |
+ | [TCP/UDP 协议服务器](docs/protocol-servers.md) | 在 handler/ 注册处理器接收 TCP/UDP 消息（帧格式/回发/部署注意） |
+| [MQTT 协议服务器](docs/mqtt-server.md) | MQTT 3.1.1 broker：handler 注册/QoS/retained/遗嘱/认证/ARM 离线部署 |
+| [RBAC 权限系统](docs/rbac.md) | 角色/权限模型、装饰器、管理接口、存储与引导 |
+| [审计日志](docs/audit.md) | 安全事件落库/日志降级、动作枚举、查询与保留策略 |
+| [对象存储](docs/object-storage.md) | 本地/S3 双后端、MinIO 配置、预签名、ARM 离线部署 |
 | [任务队列](docs/task-queue.md) | 后台任务：定义/入队/消费、重试与死信、状态查询、运维 |
 | [定时任务](docs/scheduler.md) | 调度器：@scheduled 声明 cron/间隔计划、执行模式、触发锁与 misfire 语义 |
 | [部署指南](docs/deployment.md) | Docker、生产入口选型、健康检查、安全建议 |

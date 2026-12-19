@@ -41,3 +41,14 @@ typing-extensions==4.15.0
 waitress==3.0.2
 webargs==8.7.1
 Werkzeug==3.1.5
+
+# ---- 可选组件：S3 对象存储后端（STORAGE_BACKEND=s3 时启用）----
+# 全部纯 Python wheel（py3-none-any），无平台限制；不启用 S3 后端时板子不会用到，
+# 仅占包体积（约 11MB）。从 lock 删除这组条目并重新打包即可瘦身。
+boto3==1.45.5
+botocore==1.45.5
+jmespath==1.1.0
+python-dateutil==2.9.0.post0
+s3transfer==0.19.4
+six==1.17.0
+urllib3==2.6.3

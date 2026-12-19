@@ -55,6 +55,8 @@ dependencies = [
 #   pip install -e ".[redis]"          Redis 客户端（默认依赖里已含 redis，同上）
 #   pip install -e ".[wsgi]"           生产 WSGI 服务器（waitress / gunicorn）
 #   pip install -e ".[websocket]"      WebSocket / SocketIO 运行时
+#   pip install -e ".[s3]"             对象存储 S3 后端（STORAGE_BACKEND=s3）
+#   pip install -e ".[mqtt]"           MQTT 协议服务器（MQTT_ENABLED=true）
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0,<9.0",
@@ -79,6 +81,15 @@ websocket = [
     "Flask-SocketIO>=5.6.0,<6.0",
     "simple-websocket>=1.0.0,<2.0",
     "eventlet>=0.36.0,<1.0",
+]
+s3 = [
+    # 对象存储 S3 后端（STORAGE_BACKEND=s3）；纯 Python，全架构 wheel（含 ARM）
+    "boto3>=1.35,<2.0",
+]
+mqtt = [
+    # MQTT 协议服务器（MQTT_ENABLED=true）；MQTT 3.1.1 broker
+    # 0.12.x 线内锁定：broker API 未经跨小版本验证，升级前跑全量 MQTT 测试
+    "amqtt>=0.12.2,<0.13",
 ]
 
 [project.urls]

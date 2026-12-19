@@ -294,6 +294,43 @@ def test_check_production_config_warns_embedded_worker_without_redis(monkeypatch
     assert any('TASK_WORKER_EMBEDDED' in w for w in warnings)
 
 
+def test_check_production_config_warns_mqtt_without_amqtt(monkeypatch):
+    """MQTT_ENABLED=true 但 amqtt 未安装 → 生产告警（协议服务器启动即失败）"""
+    monkeypatch.setattr(config, 'app_env', 'production')
+    monkeypatch.setattr(config, 'secret_key_is_default', False)
+    monkeypatch.setattr(config, 'cors_origins', ['https://app.example.com'])
+    monkeypatch.setattr(config, 'debug', False)
+    monkeypatch.setattr(config, 'host', '0.0.0.0')
+    monkeypatch.delenv('WORKER_NUM', raising=False)
+    monkeypatch.setattr(config, 'mqtt_enabled', True)
+    # 注意：flask_server.module.mqtt_server 属性被 __init__ 导出的同名单例遮蔽，
+    # 必须用 importlib 拿模块对象（banner 的 from-import 走 sys.modules 不受影响）
+    import importlib
+    mqtt_mod = importlib.import_module('flask_server.module.mqtt_server')
+    monkeypatch.setattr(mqtt_mod, '_AMQTT_AVAILABLE', False)
+    warnings = check_production_config()
+    assert any('amqtt' in w for w in warnings)
+
+    # 依赖已安装 → 不再告警
+    monkeypatch.setattr(mqtt_mod, '_AMQTT_AVAILABLE', True)
+    assert not any('amqtt' in w for w in check_production_config())
+
+
+def test_check_production_config_no_mqtt_warning_when_disabled(monkeypatch):
+    """MQTT_ENABLED=false（默认）：即使 amqtt 未安装也不告警"""
+    monkeypatch.setattr(config, 'app_env', 'production')
+    monkeypatch.setattr(config, 'secret_key_is_default', False)
+    monkeypatch.setattr(config, 'cors_origins', ['https://app.example.com'])
+    monkeypatch.setattr(config, 'debug', False)
+    monkeypatch.setattr(config, 'host', '0.0.0.0')
+    monkeypatch.delenv('WORKER_NUM', raising=False)
+    monkeypatch.setattr(config, 'mqtt_enabled', False)
+    import importlib
+    mqtt_mod = importlib.import_module('flask_server.module.mqtt_server')
+    monkeypatch.setattr(mqtt_mod, '_AMQTT_AVAILABLE', False)
+    assert not any('amqtt' in w for w in check_production_config())
+
+
 def test_print_startup_banner_outputs(capsys, monkeypatch):
     """print_startup_banner 打印 banner 行"""
     monkeypatch.setattr(config, 'app_env', 'development')

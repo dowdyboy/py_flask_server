@@ -5,6 +5,82 @@
 
 ## [Unreleased]
 
+### 新增（RBAC 权限 / 审计日志 / 对象存储 / MQTT 服务器）
+
+- **RBAC 权限系统**（`RBAC_ENABLED`，默认关闭）：角色→权限集合 / 用户→角色集合模型，
+  权限串 `resource:action` 支持 `*` 与 `resource:*` 通配；`@require_perm` /
+  `@require_roles` 视图装饰器（未登录 401 code 4002 / 缺权限 403 code 4005 + 自动审计）；
+  内置 admin（`*`）与默认角色（新用户注册自动授予，空权限）；**bootstrap**：启用 RBAC 后
+  第一个注册的用户自动成为 admin（否则无人能执行角色管理）；管理接口 `/api/v1/rbac/*`
+  （要求 rbac:manage 权限，默认只有 admin 覆盖；内置角色不可经接口覆盖/删除）；
+  存储跟随 AUTH_STORE（memory / sqlalchemy，`rbac_role` + `rbac_user_role` 表）；
+  RBAC_ENABLED=true 但 AUTH_ENABLED=false → 启动失败（fail-fast）。
+  详见 docs/rbac.md 与 examples/controller/rbac_demo_controller.py
+- **持久化审计日志**（`AUDIT_ENABLED`，默认开启）：登录成功/失败/锁定、登出、注册、改密、
+  令牌刷新与重用检测、RBAC 角色变更、越权拒绝（authz.check/denied）等安全事件落库
+  `audit_log` 表；未配置数据库时自动降级为 `[AUDIT]` 前缀结构化日志行
+  （success→INFO、其余→WARN，便于日志侧告警过滤）；审计写入失败只记日志、绝不破坏
+  业务主流程；`AUDIT_RETENTION_DAYS`（默认 90）写入时惰性清理过期记录（节流最多每小时
+  一次）；分页查询接口 `/api/v1/audit/logs`（action/username/result/时间范围过滤，
+  要求 audit:read 权限）。详见 docs/audit.md
+- **对象存储**（`STORAGE_BACKEND=local|s3`，默认 local）：统一 put/get/delete/exists/list/
+  presigned_url 接口；本地后端复用 LocalFileStorage（路径穿越防护内置）；S3 后端基于可选
+  依赖 boto3（纯 Python，全架构 wheel），支持 AWS S3 / MinIO 等，自定义端点自动 path-style
+  寻址、凭据留空走 boto3 默认凭据链；key 校验（反斜杠归一/前导斜杠去除/`..` 拒绝）两后端
+  安全语义一致；s3 后端缺 boto3 或缺 S3_BUCKET → 首次使用 fail-fast 并给出明确原因
+  （绝不静默写本地）。详见 docs/object-storage.md
+- **MQTT 协议服务器**（`MQTT_ENABLED`，默认关闭；可选依赖 amqtt）：基于 amqtt 的 MQTT 3.1.1
+  broker，与 TCP/UDP 相同的 `handler/` 自动发现风格——`@mqtt_server.on_message(client, topic,
+  payload, qos)` 等 5 个钩子；QoS 0/1/2、主题通配（+/#）、retained 消息、last will、保活
+  均由 amqtt 实现；分发模型为每连接一个串行分发线程（连接内保序、连接间并行，与 TCP 服务器
+  线程模型一致）；`on_authenticate` 认证钩子（False 拒绝、异常 fail-closed、未注册=开放
+  broker）；`mqtt_server.publish()` 线程安全服务端发布（handler 线程内可调用）；
+  MQTT_ENABLED=true 但缺 amqtt → 启动失败（fail-fast）；并入 `start_protocol_servers()`
+  （复用 gunicorn 多 worker 端口冲突防护）。详见 docs/mqtt-server.md 与
+  examples/protocol/mqtt_demo.py
+- **运维状态端点**：`GET /api/v1/ops/mqtt`（MQTT broker 状态快照：连接数/订阅数/retained 数；
+  未运行时 running=False + 配置说明，与 queue/scheduler 端点同约定）
+- **配置与装配**：新增环境变量 RBAC_ENABLED / RBAC_DEFAULT_ROLE / RBAC_ADMIN_ROLE /
+  AUDIT_ENABLED / AUDIT_RETENTION_DAYS / STORAGE_BACKEND / S3_* / MQTT_*（.env.example、
+  configuration.md 同步）；`init_components` 装配顺序 限流→认证→RBAC→指标；启动 banner 新增
+  RBAC/AUDIT/MQTT/STORAGE 行；生产自检新增：多 worker + RBAC memory 存储、s3 后端缺
+  S3_BUCKET、协议服务器端口冲突告警扩展含 MQTT
+- **错误码**：新增 `ErrorCode.FORBIDDEN = 4005`（已登录但缺少角色/权限；4004 保持示例/文档
+  中"资源不存在"的非正式用法，不混用）
+- **测试**：tests/test_rbac.py 30 例、tests/test_audit.py 18 例、tests/test_object_storage.py
+  16 例（含假 S3 HTTP 服务 + boto3 端到端）、tests/test_mqtt_server.py 15 例（原生 socket
+  构造 MQTT 报文端到端验证，不依赖 amqtt 客户端）、tests/test_ops_controller.py 增 2 例
+  （ops/mqtt 端点）；全量 965 例、覆盖率 90.30%（代码评审修复后增至 973 例、90.12%，
+  新增 8 例见上文"修复"块）
+- **依赖**：boto3 / amqtt 均为可选依赖（pyproject `[s3]` / `[mqtt]` 分组 + requirements.txt
+  注释段 + requirements-dev.txt 测试覆盖）；零依赖启动不受影响；ARM 离线部署包已内置两组件
+  闭包（aarch64 含 MQTT+S3，armv7 含 S3——amqtt 原生依赖无 armv7 wheel），详见各部署 README
+  第 15 节
+### 修复（代码评审）
+
+- **gunicorn 入口 MQTT fail-fast 不再引发 worker 崩溃循环**：`post_worker_init`
+  的异常捕获从 `OSError` 扩展为 `(OSError, RuntimeError)`——MQTT 的 fail-fast
+  （amqtt 未安装/启动超时）抛 RuntimeError，穿出钩子会导致 master 无限重拉
+  worker；多 worker 跳过告警文案同步为 TCP/UDP/MQTT。生产自检新增
+  "MQTT_ENABLED=true 但 amqtt 未安装"告警（test_gunicorn/test_banner 覆盖）
+- **RBAC bootstrap 原子化**：`assignment_count()==0 → assign` 两步合并为存储层
+  `bootstrap_assign`（memory 存储全程持锁，sqlalchemy 存储单事务），并发注册
+  不再可能同时看到零分配而全部成为 admin；`RBAC_DEFAULT_ROLE` 与
+  `RBAC_ADMIN_ROLE` 同名时启动期报错（否则新用户直接获得 `*` 权限）；
+  docs/rbac.md 补充 memory 存储重启再引导、跨进程残余窗口与 RBAC 关闭时的
+  降级语义说明
+- **RBAC 用户端点校验 uid 存在性**：`/api/v1/rbac/users/<uid>/*` 对不存在的
+  用户返回 400（code 1001），防止创建无外键约束的悬挂角色关联
+- **审计时间参数归一化**：`start_time`/`end_time` 支持 `Z`/时区偏移后缀
+  （Python 3.10 的 `fromisoformat` 不识别 Z），带时区的值转为服务器本地
+  naive 时间再比较（与 `create_time` 写入语义对齐）
+- **审计查询 503 响应改用 `ErrorCode.DEPENDENCY_NOT_READY`**（消除魔法数字 5030，
+  与 error_code.py 单一事实来源约定一致）
+- **文档修正**：README 删除两处重复的特性 bullet；`audit_log` 模型注释的动作
+  枚举示例修正为 `auth.login`/`authz.check`（结果由 result 字段区分）；
+  docs/audit.md 增加"配了 SQLALCHEMY_URI 但忘跑迁移 → 每条审计写失败刷 ERROR"
+  的上线提醒
+
 ### 新增（freeze 锁定加固 + 部署打包脚本化 + 运维状态端点）
 
 - **freeze_constraints 加固**：闭包内有包未安装时**拒绝生成**（退出码 1）——

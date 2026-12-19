@@ -24,6 +24,13 @@
 #   def on_message(data, addr):
 #       return b'echo: ' + data
 #
+#   # MQTT（需 MQTT_ENABLED=true + pip install amqtt）：client 为 MqttClient 快照
+#   from flask_server.module import mqtt_server
+#
+#   @mqtt_server.on_message
+#   def on_message(client, topic, payload, qos):
+#       mqtt_server.publish(f'response/{client.client_id}', b'ok')
+#
 # 处理器异常不会中断服务器：Logger.error 记录完整 traceback 后走
 # @tcp_server.on_error / @udp_server.on_error 钩子。
 #
@@ -34,7 +41,9 @@
 import importlib
 import pkgutil
 
-from flask_server.module import tcp_server, udp_server  # noqa: F401 确保单例可用
+from flask_server.module import (  # noqa: F401 确保单例可用
+    mqtt_server, tcp_server, udp_server,
+)
 from flask_server.util import Logger
 
 

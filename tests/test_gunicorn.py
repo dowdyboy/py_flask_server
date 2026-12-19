@@ -128,6 +128,23 @@ def test_protocol_server_bind_failure_does_not_crash_worker(monkeypatch):
     mod._make_post_worker_init(1)(_FakeWorker())
 
 
+def test_protocol_server_runtime_error_does_not_crash_worker(monkeypatch):
+    """MQTT fail-fast（RuntimeError：amqtt 未安装/启动超时）同样不得穿出钩子。
+
+    回归：钩子原来只捕 OSError——MQTT 引入后 start_protocol_servers() 还可能抛
+    RuntimeError，穿出钩子 → worker 退出 → master 重拉 → 无限崩溃循环
+    （与多 worker 端口冲突同源的危害），HTTP 只剩崩溃日志。
+    """
+    mod = _load_module(monkeypatch)
+
+    def boom():
+        raise RuntimeError('MQTT_ENABLED=true 需要可选依赖 amqtt：pip install amqtt')
+
+    monkeypatch.setattr('flask_server.module.start_protocol_servers', boom)
+    # 不应抛出：只记 ERROR，worker 继续提供 HTTP 服务
+    mod._make_post_worker_init(1)(_FakeWorker())
+
+
 def test_child_exit_registered_only_with_multiprocess_metrics(monkeypatch):
     """PROMETHEUS_MULTIPROC_DIR 未配置时不注册 child_exit（避免无意义钩子）"""
     mod = _load_module(monkeypatch)

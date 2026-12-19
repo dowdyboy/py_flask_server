@@ -76,6 +76,7 @@
 | `flask_server/model/po/` | 声明式 ORM 模型 | ❌ 需在 `po/__init__.py` 手动 `from .xxx import XxxPO`（无目录扫描），否则不进入迁移检测 |
 | `flask_server/module/` | 基础设施单例（DB / 缓存 / 存储 / 协议服务器 / 任务队列） | 需在 `module/__init__.py` 导出 |
 | `flask_server/component/` | 横切组件（限流/认证/指标） | 需在 `init_components()` 里装配 |
+| `flask_server/component/` | 横切组件（限流/认证/RBAC/审计/指标） | 需在 `init_components()` 里装配 |
 | `flask_server/util/` | 无状态工具 | 需在 `util/__init__.py` 导出 |
 | `flask_server/schema/` | marshmallow Schema | ❌ 需被 controller 引用 |
 
@@ -123,6 +124,7 @@ server.py（开发）        wsgi.py（waitress 生产）        wsgi_gunicorn.p
 | 6 | `register_request_hooks` | 参数解析、request_id、安全头、teardown |
 | 7 | `register_error_handlers` | 4 类异常 → 统一 `{code,msg,data}` |
 | 8 | `init_components` | 限流 → 认证 → 指标（指标 bundle 写入 `app.extensions`；顺序决定执行序） |
+| 8 | `init_components` | 限流 → 认证 → RBAC → 指标（指标 bundle 写入 `app.extensions`；顺序决定执行序。RBAC 无 before_request 钩子——权限检查在视图层装饰器；审计是被动服务，由 auth/rbac 在动作处调用） |
 | 9 | `register_controllers` | Blueprint + 模块级 `register(app)` |
 | 10 | 挂 `app.api` / `app.socketio` / `app.framework_config` | 便于调用方取用 |
 
@@ -300,9 +302,14 @@ def daily_cleanup():
 | 加业务逻辑 | `service/`（或先写在 controller，后续再抽） |
 | 加表 / 改字段 | `model/po/` + `flask db migrate` |
 | 加中间件（鉴权/审计/灰度） | `component/` + `init_components()` |
+| 加中间件（鉴权/审计/灰度） | `component/` + `init_components()` |
+| 加接口级权限要求 | 视图加 `@require_perm('资源:动作')`（RBAC_ENABLED=true 时生效，见 [rbac.md](rbac.md)） |
+| 记录安全/业务审计事件 | `AuditService.record('动作名', ...)`（落库或日志降级，见 [audit.md](audit.md)） |
+| 文件存取（可换后端） | `module/object_storage.py` 统一接口（local/s3，见 [object-storage.md](object-storage.md)） |
 | 加缓存/队列/对象存储 | `module/` + `module/__init__.py` |
 | 加配置项 | `config.py::Config` + `.env.example` + `docs/configuration.md` |
 | 加协议接入 | `handler/` + 配置 `TCP_*/UDP_*` |
+| 加协议接入 | `handler/` + 配置 `TCP_*/UDP_*/MQTT_*`（MQTT 需可选依赖 amqtt，见 [mqtt-server.md](mqtt-server.md)） |
 | 加定时任务 | `task/` 下 `@scheduled`（cron/间隔）+ 运行 `scripts/scheduler.py` |
 | 改统一响应/错误码 | `util/grace_result.py` + `factory.py` 的异常处理 |
 | 改启动/关闭行为 | `server.py` / `wsgi.py` / `wsgi_gunicorn.py` |
