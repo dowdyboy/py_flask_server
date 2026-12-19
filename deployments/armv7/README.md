@@ -16,7 +16,7 @@
 | 组成 | 说明 |
 |---|---|
 | Python 3.11.18 运行时 | python-build-standalone 的 armv7 预编译版，解压即用，不依赖板子的 Python |
-| 27 个依赖 wheel | 全部 pure-python（只有 MarkupSafe 是原生轮子，也有 armv7 版），**无需编译** |
+| 25 个依赖 wheel | 全部 pure-python（只有 MarkupSafe 是原生轮子，也有 armv7 版），**无需编译**；不含 cryptography（无 armv7 wheel，板子用 SQLite 不需要，见 `requirements.lock.txt` 头注释） |
 | 安装/服务脚本 | 一键部署 + SysV 服务 + 开机自启 |
 
 ---
@@ -31,7 +31,7 @@ deployments/armv7/
 ├── runtime/
 │   └── cpython-3.11.18+...-armv7-...-install_only.tar.gz   Python 运行时（44MB）
 ├── wheels/
-│   └── *.whl                                    27 个依赖（3.9MB）
+│   └── *.whl                                    25 个依赖（3.5MB）
 ├── scripts/
 │   └── pyflask                                  SysV init 服务脚本
 ├── config/
@@ -196,8 +196,8 @@ cp /opt/deploy-armv7/wheels/*.whl /opt/pyflask/wheels/
 /opt/python3.11/bin/python3 -m venv /opt/pyflask/venv
 /opt/pyflask/venv/bin/python -m pip install \
     --no-index --find-links /opt/pyflask/wheels \
-    -r /opt/pyflask/app/requirements.txt
-/opt/pyflask/venv/bin/python -m pip list | wc -l      # 应约 29
+    -r /opt/pyflask/app/requirements.lock.txt
+/opt/pyflask/venv/bin/python -m pip list | wc -l      # 应约 27（25 个依赖 + pip + setuptools）
 ```
 
 ### 5.4 写配置
@@ -304,6 +304,16 @@ AUTH_PBKDF2_ITERATIONS=50000     # 约 0.26 秒
 | `TCP_ENABLED` / `UDP_ENABLED` | `false` | 需要协议服务时再开 |
 | `METRICS_ENABLED` | `true` | `/metrics` 监控 |
 
+### 定时任务（调度器）
+
+板子是单进程、无 Redis → 用**内嵌 + direct 模式**：`.env` 里设 `SCHEDULER_EMBEDDED=true`，
+在 `flask_server/task/` 下用 `@scheduled` 声明计划（cron 或 every 秒），
+`/etc/init.d/pyflask restart` 后调度器随 Web 进程运行（到点在进程内直接执行任务，
+无重试——handler 请保持幂等）。断电重启后的错过触发按 `SCHEDULER_MISFIRE_GRACE`
+（默认 60 秒）补执行一次。`scripts/scheduler.py` 也随 install.sh 部署了，
+也可以独立起一个调度进程，但单进程板子上一般用内嵌即可。
+详见 [docs/scheduler.md](../../docs/scheduler.md)。
+
 ### 想让用户数据持久化
 
 ```bash
@@ -333,7 +343,8 @@ with app.app_context():
 | `install.sh` 报 `需要 root 权限` | 不是 root | `su -` 后用 root 跑 |
 | 启动后 `status` 显示未运行 | 应用启动报错 | `tail -50 /var/log/pyflask.log` |
 | `508` / 端口占用 | 之前手工起的进程还在 | `ps \| grep wsgi.py`，`kill` 掉 |
-| `ImportError: No module named xxx` | venv 没装全 | 重跑 `pip install --no-index --find-links /opt/pyflask/wheels -r requirements.txt` |
+| `ImportError: No module named xxx` | venv 没装全 | 重跑 `pip install --no-index --find-links /opt/pyflask/wheels -r requirements.lock.txt` |
+| 手工用 `requirements.txt` 安装报 `ResolutionImpossible` / `No matching distribution` | requirements.txt 是全平台清单：cryptography 无 armv7 wheel，greenlet/colorama 是其它平台的传递依赖（pip 按构建机平台评估环境标记） | 板端离线安装用 `requirements.lock.txt`（install.sh 已如此）；重新打包按第 14 节 |
 | 网页打不开，本机 curl 正常 | 防火墙 / 不同网段 | 检查 `SERVER_HOST=0.0.0.0`，`ping` 板子 |
 | 登录要 3 秒 | PBKDF2 迭代太高 | 调 `AUTH_PBKDF2_ITERATIONS` |
 | 重启后用户没了 | `AUTH_STORE=memory` | 改 `sqlalchemy` + 持久化 DB |
@@ -353,7 +364,7 @@ with app.app_context():
 
 ```bash
 # 传新代码上去覆盖
-scp -r flask_server webui wsgi.py root@<ip>:/opt/pyflask/app/
+scp -r flask_server webui scripts wsgi.py root@<ip>:/opt/pyflask/app/
 /etc/init.d/pyflask restart
 ```
 
@@ -362,12 +373,11 @@ scp -r flask_server webui wsgi.py root@<ip>:/opt/pyflask/app/
 ### 升级依赖
 
 ```bash
-# 在有网机器上下载新的 armv7 wheel（同一套 --platform 参数）
-pip download --platform manylinux2014_armv7l --python-version 3.11 \
-             --only-binary=:all: -r requirements.txt -d wheels-new/
-# 传上去后
+# 在有网机器上按 requirements.lock.txt 逐个 --no-deps 下载新的 armv7 wheel
+# （不要用 requirements.txt 整体解析——cryptography/greenlet 等会解析失败，详见第 14 节）
+# 传上去后替换 wheels/ 并同步更新 requirements.lock.txt（两者必须一一对应）
 /opt/pyflask/venv/bin/python -m pip install --no-index \
-    --find-links /opt/pyflask/wheels -r /opt/pyflask/app/requirements.txt
+    --find-links /opt/pyflask/wheels -r /opt/pyflask/app/requirements.lock.txt
 /etc/init.d/pyflask restart
 ```
 
@@ -434,6 +444,13 @@ sh uninstall.sh --prefix /srv/opt   # 安装时用了 --prefix 的，指定同�
 > 这次安装早于"`SHA256SUMS` 校验 + 自检失败退出码"的改动：新版会在 `[0/7]` 多打印
 > `校验 SHA256SUMS ...` / `校验通过` 两行，且健康检查失败时以退出码 1 结束。
 
+> **2026-12-19 包更新**：依赖 wheels 重新打包（27 → 25：移除 async_timeout / tomli——
+> 仅 Python<3.11 需要），全部版本对齐仓库 constraints.txt（SQLAlchemy 2.1.8 → 2.0.46，
+> 2.1 系列与当前 ORM 用法不兼容）；不含 cryptography（无 armv7 wheel；板子 SQLite 不需要，
+> 连 MySQL 8 的 caching_sha2_password 才需要）。板端离线安装改用 requirements.lock.txt
+> （install.sh 已同步；手工安装见 5.3 节）。runtime 未变（Python 3.11.18），
+> SHA256SUMS 的 runtime 行不变、wheels 行已按新包重算。
+
 局域网访问验证（从另一台机器）：
 
 ```bash
@@ -484,22 +501,42 @@ curl http://192.168.0.130:5000/api/v1/health
 mkdir -p runtime && cd runtime
 curl -LO <上面的下载地址>
 
-# 2) 下载 armv7 wheel
+# 2) 下载 armv7 wheel：以 requirements.lock.txt 为准，逐个 --no-deps 下载。
+#    ⚠️ 不要用 `pip download -r requirements.txt` 整体解析：cryptography 没有
+#    armv7 wheel，greenlet/colorama 是其它平台的传递依赖（pip 按构建机平台评估
+#    环境标记），整体解析必然 ResolutionImpossible。
 cd ..
-pip download \
-    --platform manylinux2014_armv7l \
-    --platform manylinux_2_17_armv7l \
-    --platform linux_armv7l \
-    --python-version 3.11 \
-    --only-binary=:all: \
-    -r ../../requirements.txt -d wheels/
+rm -rf wheels && mkdir wheels
+while read -r spec; do
+    case "$spec" in ''|\#*) continue ;; esac
+    pip download "$spec" \
+        --platform manylinux2014_armv7l \
+        --platform manylinux_2_17_armv7l \
+        --platform linux_armv7l \
+        --python-version 3.11 \
+        --only-binary=:all: \
+        --no-deps -d wheels/ || echo "FAILED: $spec"
+done < requirements.lock.txt
 
-# 3) 重新算校验和
-cd .. && sha256sum runtime/*.tar.gz wheels/*.whl > SHA256SUMS
+# 3) 重新算校验和（在包根目录执行；可保留原文件的注释头。
+#    runtime tarball 不在本机时，把旧 SHA256SUMS 的 runtime 行合并进新文件）
+sha256sum runtime/*.tar.gz wheels/*.whl > SHA256SUMS
 ```
 
 > `--platform` 是关键：不加的话 pip 会按当前机器（x86_64）下载，装到板子上会报
 > `not a supported wheel on this platform`。
 
+重新生成后必须做的三件事：
+
+1. **lock 与 wheels 一一对应**：增删依赖/升版本时同步更新 `requirements.lock.txt`
+   （名字与版本都要对上，否则板端 `--no-index` 安装会缺包）
+2. **校验依赖闭包**：每个 wheel 的 `Requires-Dist`（按 py3.11 / linux / armv7l 目标
+   环境评估标记、不装 extras）都应落在集合内。可解析每个 wheel 的
+   `*.dist-info/METADATA` 核对（本次打包即如此验证：25 个 wheel 闭包完整；
+   PyJWT 是 redis 5.x 的无条件依赖，保留）
+3. **MarkupSafe 特殊**：3.x 里只有部分版本提供 armv7 wheel（3.0.4 有，3.0.3 / 3.1.0
+   没有）。lock 里的版本下载不到 wheel 时，改锁到有 wheel 的版本并重新下载
+
 换 aarch64 板子（如 ZynqMP）同理，把 `armv7` 换成 `aarch64`，
-Python 包换成 `aarch64-unknown-linux-gnu`。
+Python 包换成 `aarch64-unknown-linux-gnu`（aarch64 的 wheel 覆盖更全，
+cryptography 等通常也有，可按需加回 lock）。

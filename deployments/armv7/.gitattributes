@@ -9,3 +9,6 @@
 # 直接打包/拷贝到 ARM 设备后 shebang（#!/bin/sh）失效，报 "bad interpreter"。
 *.sh       text eol=lf
 pyflask    text eol=lf
+# SHA256SUMS 必须保持 LF（BusyBox 的 sha256sum 不容错；Windows 的 core.autocrlf
+# 会把工作区副本转成 CRLF，直接 sha256sum -c 会校验失败）
+SHA256SUMS text eol=lf

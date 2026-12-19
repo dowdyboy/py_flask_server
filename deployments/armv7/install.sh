@@ -132,12 +132,14 @@ mkdir -p "$BASE"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR"
 # 只拷运行需要的东西（不用 tar --exclude：BusyBox 的 tar 对这个选项支持不一致）
-for item in flask_server webui storage; do
+for item in flask_server webui storage scripts; do
     [ -d "$APP_SRC/$item" ] && cp -r "$APP_SRC/$item" "$APPDIR"/
 done
 for item in wsgi.py requirements.txt; do
     [ -f "$APP_SRC/$item" ] && cp -f "$APP_SRC/$item" "$APPDIR"/
 done
+# 依赖锁定文件随部署包走（与 wheels/ 一一对应），拷进应用目录供离线安装/日后重装
+[ -f "$HERE/requirements.lock.txt" ] && cp -f "$HERE/requirements.lock.txt" "$APPDIR"/
 # 清掉缓存目录
 for d in $(find "$APPDIR" -name __pycache__ -type d 2>/dev/null); do
     rm -rf "$d"
@@ -153,8 +155,11 @@ if [ ! -x "$VENVDIR/bin/python" ]; then
 fi
 mkdir -p "$WHEELDIR"
 cp -f "$HERE"/wheels/*.whl "$WHEELDIR"/ 2>/dev/null || true
+# 离线安装以 requirements.lock.txt 为准（与 wheels/ 一一对应的冻结依赖集）。
+# 不用 requirements.txt 解析：它是全平台清单（cryptography 无 armv7 wheel、
+# greenlet/colorama 是其它平台的传递依赖），直接解析会 ResolutionImpossible
 "$VENVDIR/bin/python" -m pip install -q --no-index --find-links "$WHEELDIR" \
-    -r "$APPDIR/requirements.txt"
+    -r "$APPDIR/requirements.lock.txt"
 echo "  已安装 $("$VENVDIR/bin/python" -m pip list 2>/dev/null | wc -l) 个包"
 
 # ---------------------------------------------------------------- 4. 配置

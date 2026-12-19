@@ -1,38 +1,43 @@
-# ARMv7 部署包的实际安装版本（与同目录 wheels/ 一一对应，Python 3.11 / armv7）。
-# 由打包时的 pip freeze 结果生成，用于复现该部署包的环境。
+# ARMv7 部署包的实际安装版本（与同目录 wheels/ 的 25 个 wheel 一一对应，Python 3.11 / armv7）。
 #
-# ⚠️ 与仓库根目录的 constraints.txt 不是同一套版本：
-#   constraints.txt = 仓库 / CI / Docker 的锁定版本
-#   本文件          = ARM 部署包冻结的版本
-# 两者会随时间各自漂移，不要为了"看起来一致"手改其中一份——正确做法是重新打包
-# （重新下载 wheels → 更新本文件 → 重新计算 SHA256SUMS），再整体验证。
+# ⚠️ 板端离线安装以本文件为准（install.sh 执行
+#    pip install --no-index --find-links wheels/ -r requirements.lock.txt）。
+#    不要在板子上用 requirements.txt 解析安装：
+#      - cryptography 没有 armv7 wheel（它是 MySQL 8 caching_sha2_password 认证用的，
+#        板子默认 SQLite 不需要；板子应用要连 MySQL 8 时再单独处理）
+#      - SQLAlchemy 的 greenlet 依赖带平台标记（aarch64/x86_64 等，不含 armv7l），
+#        板子上本就不需要；但 pip 按构建机平台评估标记，直接解析会 ResolutionImpossible
+#      - colorama（Windows 专用）与 tomli / async-timeout（仅 Python<3.11 需要）
+#        不属于 armv7 + Python 3.11 的依赖树
+#    依赖闭包已按目标环境（py3.11 / linux / armv7l，不装 extras）逐个校验：所有
+#    Requires-Dist 都在本集合内。PyJWT 是 redis 5.x 的无条件依赖，保留。
 #
-# 维护：本文件必须与 wheels/ 中的 27 个 wheel 完全对应（数量与版本都要对上），
-# 否则部署包无法用 `pip install --no-index --find-links wheels/ -r requirements.lock.txt` 复现。
-alembic==1.20.1
-apispec==6.10.1
-async_timeout==5.0.1
+# 版本来源：仓库根目录 constraints.txt（与 CI 锁定同一套版本），仅一处不同：
+#    MarkupSafe==3.0.4 —— 3.x 里只有该版本提供 armv7 wheel（3.0.3 / 3.1.0 没有）。
+#
+# 重新打包流程见 deployments/armv7/README.md 第 14 节。
+alembic==1.18.5
+apispec==6.10.0
 blinker==1.9.0
-click==8.5.1
-Flask==3.1.3
-flask-cors==6.0.5
-Flask-Migrate==4.1.0
+click==8.3.1
+Flask==3.1.2
+flask-cors==6.0.2
+flask-migrate==4.1.0
 flask-smorest==0.47.0
 Flask-SQLAlchemy==3.1.1
 itsdangerous==2.2.0
-Jinja2==3.1.6
-Mako==1.4.3
+jinja2==3.1.6
+Mako==1.3.12
 MarkupSafe==3.0.4
 marshmallow==3.26.2
-packaging==26.3
-prometheus_client==0.26.0
-PyJWT==2.15.1
-PyMySQL==1.2.4
-python-dotenv==1.2.4
+packaging==25.0
+prometheus-client==0.26.0
+PyJWT==2.13.0
+PyMySQL==1.1.2
+python-dotenv==1.2.2
 redis==5.3.1
-SQLAlchemy==2.1.8
-tomli==2.5.0
-typing_extensions==4.16.0
+SQLAlchemy==2.0.46
+typing-extensions==4.15.0
 waitress==3.0.2
 webargs==8.7.1
-Werkzeug==3.1.9
+Werkzeug==3.1.5
