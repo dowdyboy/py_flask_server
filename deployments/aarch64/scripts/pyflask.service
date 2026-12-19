@@ -1,0 +1,22 @@
+# py_flask_server systemd 服务模板
+#
+# install.sh 会把 __APPDIR__ / __VENV__ 替换成实际安装路径后
+# 写到 /etc/systemd/system/pyflask.service（--prefix 非 /opt 时路径随之变化）。
+# 不要直接启用本模板文件。
+
+[Unit]
+Description=py_flask_server (waitress WSGI)
+After=network.target
+
+[Service]
+Type=exec
+WorkingDirectory=__APPDIR__
+ExecStart=__VENV__/bin/python __APPDIR__/wsgi.py
+Restart=on-failure
+RestartSec=5
+# waitress 优雅关闭约 15s（GRACEFUL_TIMEOUT），给 systemd 留足 drain 时间
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

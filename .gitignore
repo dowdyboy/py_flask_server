@@ -61,3 +61,5 @@ test-results.xml
 # 应当提交。重新生成二进制后校验 SHA256SUMS。
 deployments/armv7/runtime/
 deployments/armv7/wheels/
+deployments/aarch64/runtime/
+deployments/aarch64/wheels/

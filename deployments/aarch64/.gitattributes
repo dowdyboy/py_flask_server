@@ -1,0 +1,12 @@
+# 部署包里的二进制文件，diff 没意义，标记为 binary
+*.tar.gz binary
+*.whl     binary
+
+# shell 脚本与 systemd unit 必须保持 LF（Windows 的 core.autocrlf=true 会
+# 把工作区副本转成 CRLF，拷到板子上 shebang/ unit 解析可能失效）
+*.sh               text eol=lf
+pyflask.service    text eol=lf
+# SHA256SUMS 与 requirements.lock.txt 同理：BusyBox sha256sum 与
+# README 第 14 节的 while-read 重打包循环都不容 CRLF
+SHA256SUMS          text eol=lf
+requirements.lock.txt text eol=lf

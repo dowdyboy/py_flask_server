@@ -72,7 +72,7 @@ py_flask_server/
 ├── tests/                     # 859 个用例（门槛 85%；实测 92.62%）
 ├── webui/                     # 静态前端（webui_controller 提供页面与静态资源）
 ├── storage/                   # 上传文件根目录（运行期生成，勿提交）
-├── deployments/               # ARMv7 等离线部署资料
+├── deployments/               # ARMv7/aarch64 等离线部署资料
 ├── monitoring/                # 可观测性栈配置（prometheus/grafana/alertmanager + dashboard/告警规则）
 ├── _e2e/                      # 跨进程 / 真实依赖的 E2E 脚本
 ├── docs/                      # 详细文档
