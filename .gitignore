@@ -18,6 +18,9 @@ storage/*.db
 storage/*.sqlite
 storage/*.sqlite3
 
+# 备份产物（scripts/backup.py 运行期生成；含业务数据，勿提交）
+backups/
+
 # 虚拟环境
 .venv/
 venv/
@@ -58,4 +61,3 @@ test-results.xml
 # 应当提交。重新生成二进制后校验 SHA256SUMS。
 deployments/armv7/runtime/
 deployments/armv7/wheels/
-

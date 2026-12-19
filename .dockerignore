@@ -28,3 +28,6 @@ webui/node_modules
 test-results.xml
 deployments/
 _e2e/
+# 监控栈配置是宿主侧 compose 材料，备份产物是运行期数据——都不进镜像
+monitoring/
+backups/

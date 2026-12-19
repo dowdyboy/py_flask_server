@@ -1,0 +1,64 @@
+# 可观测性栈（profile: monitoring）：prometheus + alertmanager + grafana
+#
+# 由 docker-compose.yml / docker-compose.prod.yml 通过 `include` 引入，与应用共享
+# 同一 compose 网络：Prometheus 以**服务名**直接抓 app:5000/metrics，无需宿主端口。
+#
+# 用法：
+#   docker compose --profile monitoring up -d     # 与应用一起启动（app 未在跑时会一并拉起）
+#   docker compose stop prometheus alertmanager grafana   # 只停监控栈
+#   访问（默认只绑定 127.0.0.1，勿直接暴露公网）：
+#     Grafana      http://127.0.0.1:3000   默认账号 admin / admin（GRAFANA_ADMIN_PASSWORD 修改）
+#     Prometheus   http://127.0.0.1:9090   Status→Targets 看抓取，Alerts 看告警规则
+#     Alertmanager http://127.0.0.1:9093
+#
+# 镜像版本固定（可复现）；升级时改 tag 后 `docker compose pull` 并跑一遍验证。
+# 详见 docs/monitoring.md。
+services:
+  prometheus:
+    image: prom/prometheus:v2.53.5
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 脚手架默认保留 15 天 / 2GB；按磁盘与排障习惯调整
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    ports:
+      - "${MONITORING_BIND:-127.0.0.1}:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    profiles: ["monitoring"]
+    ports:
+      - "${MONITORING_BIND:-127.0.0.1}:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "${MONITORING_BIND:-127.0.0.1}:3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:

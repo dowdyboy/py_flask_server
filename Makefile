@@ -1,7 +1,7 @@
 # Flask Server 常用命令
 # 用法：make <target>（Windows 可用 Git Bash / WSL；纯 Windows 环境请用 scripts/dev.ps1）
 
-.PHONY: install dev prod test lint typecheck audit migrate upgrade init scaffold verify smoke-gunicorn e2e worker help
+.PHONY: install dev prod test lint typecheck audit migrate upgrade init scaffold verify smoke-gunicorn e2e worker help monitor-up monitor-down backup restore gen-secret
 
 install:            ## 安装依赖（运行时 + 开发）
 	pip install -r requirements.txt -r requirements-dev.txt
@@ -55,6 +55,21 @@ e2e:                ## 真实环境端到端（仅手动运行；需 MySQL/Redis
 
 worker:             ## 启动任务队列消费者（需先在 task/ 定义任务；多进程请配置 REDIS_URL）
 	python scripts/worker.py --concurrency 4
+
+monitor-up:           ## 启动可观测性栈（prometheus+alertmanager+grafana，与应用同网络）
+	docker compose --profile monitoring up -d
+
+monitor-down:         ## 只停可观测性栈（不影响应用）
+	docker compose stop prometheus alertmanager grafana
+
+backup:               ## 备份数据库：make backup t=mysql|redis|all（详见 scripts/backup.py -h）
+	python scripts/backup.py $(t)
+
+restore:              ## 恢复数据库（破坏性！如 make restore t="mysql backups/xxx.sql.gz --yes"）
+	python scripts/restore.py $(t)
+
+gen-secret:           ## 生成强密钥 .env 片段（SECRET_KEY / 数据库与缓存口令）
+	python scripts/gen_secrets.py
 
 help:               ## 显示帮助
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' Makefile | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'

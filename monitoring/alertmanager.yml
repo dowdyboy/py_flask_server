@@ -1,0 +1,34 @@
+# Alertmanager 配置（挂载到 /etc/alertmanager/alertmanager.yml）
+#
+# 默认路由指向 null receiver：告警只在 Prometheus UI 里可见，**不外发**——
+# 这是脚手架的开箱体验，生产环境必须接真实 receiver（webhook/邮件/IM 机器人），
+# 配置示例见下方注释与 https://prometheus.io/docs/alerting/latest/configuration/
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: 'null'
+  group_by: ['alertname', 'severity']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  # 子路由示例：把 critical 单独发给值班通道（取消注释并在 receivers 里定义 webhook）
+  # routes:
+  #   - matchers:
+  #       - severity="critical"
+  #     receiver: 'webhook'
+
+receivers:
+  - name: 'null'
+  # - name: 'webhook'
+  #   webhook_configs:
+  #     - url: 'http://your-endpoint.example/alert'   # 飞书/钉钉机器人网关或自建 on-call 服务
+  #       send_resolved: true
+
+# 同一实例上 critical 抑制 warning，避免告警风暴
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ['instance']

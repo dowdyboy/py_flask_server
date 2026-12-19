@@ -1,0 +1,13 @@
+# Grafana dashboard provisioning：自动导入 /var/lib/grafana/dashboards
+# （由 docker-compose.monitoring.yml 从 ./monitoring/grafana/dashboards 挂载而来）
+apiVersion: 1
+providers:
+  - name: py_flask_server
+    orgId: 1
+    folder: Py Flask Server
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true      # 允许在 UI 里改 dashboard（改动存 Grafana 库，文件仍是源头）
+    options:
+      path: /var/lib/grafana/dashboards

@@ -127,3 +127,64 @@ tail -f /var/log/pyflask.log
 | 死信堆积 | `python scripts/task_replay.py --list`，确认 handler 幂等后 `--replay` |
 | 容器启动即退出 | 看 `docker compose logs app`：`AUTH_STORE=sqlalchemy` 漏配 URI 会在启动期直接失败（fail-fast） |
 | 静态页面 404 | `webui/` 是否挂载/存在；`/api/...` 前缀不会走 SPA 回退 |
+
+---
+
+## 7. 备份与恢复
+
+工具：[scripts/backup.py](../scripts/backup.py) / [scripts/restore.py](../scripts/restore.py)
+（含单测 `tests/test_backup.py` / `tests/test_restore.py`；设计说明见各文件头部 docstring）。
+
+### 备份什么
+
+| 数据 | 重要性 | 备份方式 |
+|---|---|---|
+| MySQL 业务库 | **核心**（丢了不可再生） | `backup.py mysql`（mysqldump 逻辑备份，InnoDB 一致性快照不锁表） |
+| Redis | 缓存/会话/认证 token/限流计数——丢了用户需重新登录；**任务队列是工作数据**（死信可重放，见 [任务队列](task-queue.md)） | `backup.py redis`（键值逻辑备份，含剩余 TTL；stream 类键默认跳过） |
+
+需要 Redis **整实例** RDB 快照时（迁移实例/容灾演练）：
+
+```bash
+# Docker：触发 BGSAVE 后从卷里拷出 dump.rdb
+docker compose exec redis sh -c 'redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} BGSAVE'
+docker compose cp redis:/data/dump.rdb ./backups/redis_$(date +%Y%m%d-%H%M%S).rdb
+```
+
+### 定时备份（cron 示例）
+
+```cron
+# 每天 03:30 全量备份，保留 7 天（脚本自动清理过期文件）
+30 3 * * * cd /srv/py_flask_server && .venv/bin/python scripts/backup.py all --retain 7 >> /var/log/pyflask-backup.log 2>&1
+```
+
+systemd timer 等价物（`pyflask-backup.service` + `.timer`，`OnCalendar=*-*-* 03:30:00`）。
+
+### Docker 编排下备份（mysqldump/mysql 客户端在容器内）
+
+```bash
+# 备份：--exec-prefix 让命令在 mysql 容器内执行；-e MYSQL_PWD 把宿主环境变量
+# （脚本已设置）转发进容器——密码不出现在进程命令行里
+python scripts/backup.py mysql --exec-prefix "docker compose exec -T -e MYSQL_PWD mysql"
+
+# 恢复演练（同服务器）：--rewrite-db 把 dump 里的库名重写为演练库，不碰生产库。
+# dump 自带 CREATE DATABASE/USE 语句，所以同服务器演练必须重写库名；
+# 跨服务器恢复才用 --target-uri（只换连接目标，库名仍是备份里的）。
+python scripts/restore.py mysql backups/mysql_appdb_<ts>.sql.gz \
+    --rewrite-db appdb:appdb_drill --yes \
+    --exec-prefix "docker compose exec -T -e MYSQL_PWD mysql"
+```
+
+### 恢复演练清单（建议每月一次）
+
+1. 取最近一份备份，恢复到**演练库**：同服务器用 `--rewrite-db appdb:appdb_drill`，
+   跨服务器用 `--target-uri`。不碰生产库。
+2. 校验：`zcat 备份文件 | head -50` 看 SQL 头；演练库里抽查行数/关键键
+   （Redis：`redis-cli DBSIZE`、抽查 TTL）。
+3. 用演练库起一个应用实例（改 `.env` 后 `python server.py`），过一遍核心接口。
+4. 记录演练结果；失败则检查备份脚本退出码与日志，排查后重备。
+
+### 保留策略建议
+
+每日备份保留 7 天 + 每周备份保留 4 周（`--retain` 按天数粗粒度控制；需要周备长期保留时，
+把每周文件移到独立目录或用 cron 区分 retain 值）。备份文件含业务数据，存放目录权限
+`chmod 700 backups/`，加密后异地存放（rsync/rclone + 加密）。

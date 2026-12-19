@@ -3,6 +3,27 @@
 本模板项目的变更记录。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增（P0 生产就绪补强）
+
+- **可观测性一键栈**：`docker-compose.monitoring.yml`（prometheus + alertmanager + grafana，
+  `--profile monitoring` 启用；经 `include` 并入 dev/prod 编排，与应用同网络，Prometheus 以
+  服务名抓 `app:5000/metrics`，无需宿主端口）。预置 Grafana dashboard
+  （`monitoring/grafana/dashboards/flask-server.json`，基于应用 6 个指标，provisioning 自动导入）
+  与 7 条告警规则（`monitoring/alerts.yml`：可用性/错误率/延迟/限流/锁定/任务队列）；
+  Alertmanager 默认 null receiver，文档给出真实通知渠道接法。详见 `docs/monitoring.md`。
+- **备份/恢复工具**：`scripts/backup.py`（mysqldump 逻辑备份——密码经 MYSQL_PWD 环境变量
+  传递不落 argv；Redis 键值逻辑备份含剩余 TTL，stream 键默认跳过；`--retain` 过期自动清理；
+  `--exec-prefix` 支持容器内执行）与 `scripts/restore.py`（交互确认/`--yes` 门槛，MySQL 经
+  stdin 灌入，Redis 按类型重放 + TTL 续期）；新增 30 个单测（全部 fake 客户端，不依赖真实
+  中间件）；运维手册新增「备份与恢复」一节（cron/systemd 定时示例、恢复演练清单、保留策略）。
+- **发布门禁**：`release.yml` 的 `test` job 升级为与 CI 对齐的完整门禁——`constraints.txt`
+  锁版本安装 + ruff + mypy + 85% 覆盖率门槛（此前只跑裸 pytest，lint/类型问题可随 tag 发布）。
+- **密钥生成工具**：`scripts/gen_secrets.py`（SECRET_KEY / MySQL / Redis 口令；urlsafe 字符集
+  不破坏 shell 与 compose `${VAR}` 插值；`--out` 落盘 0600、已存在拒绝覆盖）；`docs/secrets.md`
+  覆盖密钥清单、存放与注入方式、轮换影响矩阵与常见错误。
+
 ## [0.9.2] - 2026-12-10
 
 ### 修复（Docker / Linux 全链路实测发现）

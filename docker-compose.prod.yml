@@ -8,6 +8,10 @@
 #   - MySQL/Redis 不暴露宿主端口（仅内网互通），更安全
 #   - server.log 挂载到宿主便于日志采集
 # 生产部署前必须设置：SECRET_KEY、MYSQL_PASSWORD、MYSQL_ROOT_PASSWORD
+# 可观测性栈（prometheus + alertmanager + grafana）经 `include` 引入，
+# `docker compose --profile monitoring up -d` 启用（见 docs/monitoring.md）。
+include:
+  - docker-compose.monitoring.yml
 
 services:
   app:

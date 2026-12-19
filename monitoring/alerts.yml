@@ -1,0 +1,83 @@
+# 告警规则（Prometheus 挂载到 /etc/prometheus/alerts.yml，经 prometheus.yml 的 rule_files 加载）
+#
+# 严重度约定：
+#   critical — 服务不可用 / 数据完整性风险，需要立即处理
+#   warning  — 质量劣化或异常信号，工作时间处理
+#
+# 表达式全部基于应用导出的 6 个指标（目录见 docs/monitoring.md）。
+# 阈值是脚手架建议值，上线前请按业务量调整。
+groups:
+  - name: flask-server-availability
+    rules:
+      - alert: FlaskAppDown
+        expr: up{job="flask-server"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Flask 应用实例不可达"
+          description: "Prometheus 连续 1 分钟抓不到 {{ $labels.instance }} 的 /metrics。检查容器/服务状态、端口与网络。"
+
+  - name: flask-server-quality
+    rules:
+      - alert: HighHTTPErrorRate
+        # 5xx 占比（5 分钟窗口）> 5% 持续 5 分钟。clamp_min 防止无流量时除零。
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP 5xx 错误率过高"
+          description: "最近 5 分钟 5xx 占比超过 5%（当前 {{ $value | humanizePercentage }}）。查应用日志（request_id 可全链路检索）。"
+
+      - alert: HighP95Latency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP P95 延迟过高"
+          description: "最近 10 分钟 P95 延迟超过 1s（当前 {{ $value }}s）。检查慢查询、慢外部依赖与线程池饱和。"
+
+  - name: flask-server-security
+    rules:
+      - alert: RateLimitRejectedSpike
+        # 限流拒绝 > 30 次/分钟（5 分钟平均折算）。可能是攻击，也可能是阈值配低了。
+        expr: sum(rate(http_rate_limited_total[5m])) * 60 > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "限流拒绝激增"
+          description: "最近 5 分钟限流拒绝折算超过 30 次/分钟。确认是否攻击（查来源 IP），或调整 RATE_LIMIT_PER_MINUTE。"
+
+      - alert: LoginLockoutSpike
+        expr: sum(increase(auth_login_locked_total[15m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "登录锁定激增"
+          description: "最近 15 分钟登录锁定超过 10 次。可能是暴力破解（查来源 IP）或客户端配置错误。"
+
+  - name: flask-server-tasks
+    rules:
+      - alert: TaskQueueUnavailable
+        # reason=unavailable：任务队列后端（Redis）不可用，任务被直接拒绝
+        expr: sum(increase(task_rejected_total{reason="unavailable"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "任务队列后端不可用"
+          description: "最近 5 分钟出现 reason=unavailable 的任务拒绝：Redis 任务队列不可用。检查 REDIS_URL 指向的实例。"
+
+      - alert: TaskDeadLetterGrowing
+        # reason=max_retries：重试耗尽进死信，业务数据可能需要人工处理
+        expr: sum(increase(task_rejected_total{reason="max_retries"}[15m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "死信队列增长"
+          description: "最近 15 分钟超过 5 个任务重试耗尽进入死信。用 scripts/task_replay.py --list 查看并评估重放。"

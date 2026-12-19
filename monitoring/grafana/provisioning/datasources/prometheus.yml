@@ -1,0 +1,11 @@
+# Grafana 数据源 provisioning（容器启动时自动加载，无需手工添加）
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus          # dashboard JSON 里以此 uid 引用数据源
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s      # 与 prometheus.yml 的 scrape_interval 对齐

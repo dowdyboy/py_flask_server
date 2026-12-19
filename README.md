@@ -70,6 +70,7 @@ py_flask_server/
 ├── webui/                     # 静态前端（webui_controller 提供页面与静态资源）
 ├── storage/                   # 上传文件根目录（运行期生成，勿提交）
 ├── deployments/               # ARMv7 等离线部署资料
+├── monitoring/                # 可观测性栈配置（prometheus/grafana/alertmanager + dashboard/告警规则）
 ├── _e2e/                      # 跨进程 / 真实依赖的 E2E 脚本
 ├── docs/                      # 详细文档
 ├── Makefile                   # 统一命令入口
@@ -108,7 +109,9 @@ python scripts/scaffold.py my_project   # 生成新项目
 | [API 约定](docs/api-conventions.md) | 统一响应、错误码表、分页/ETag、认证、限流 |
 | [开发与 FAQ](docs/development.md) | 测试、lint、类型检查、E2E、发布流程、常见问题 |
 | [CI 与本地命令](docs/ci.md) | 11 个 CI job ↔ 本地等价命令、额外依赖/环境变量、失败排查 |
-| [运维手册](docs/operations-runbook.md) | waitress/gunicorn/Docker/ARMv7 的日志、重启、优雅关闭、健康检查、故障速查 |
+| [运维手册](docs/operations-runbook.md) | waitress/gunicorn/Docker/ARMv7 的日志、重启、优雅关闭、健康检查、备份与恢复、故障速查 |
+| [监控与告警](docs/monitoring.md) | Prometheus/Grafana/Alertmanager 一键栈（`--profile monitoring`）、指标目录、告警规则目录 |
+| [密钥管理](docs/secrets.md) | 生产密钥的生成、存放、注入与轮换影响矩阵（配合 SECURITY.md） |
 | [代码/文档审计报告](docs/AUDIT_REPORT.md) | 三轮全量审计：发现的问题、判定依据、修复状态 |
 | [贡献指南](CONTRIBUTING.md) | 开发环境、`make` 目标、自动发现约定、提交与 PR 要求 |
 | [安全策略](SECURITY.md) | 漏洞报告渠道、凭据轮换步骤、安全配置建议 |

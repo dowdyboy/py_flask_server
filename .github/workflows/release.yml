@@ -9,7 +9,8 @@ permissions:
   contents: write
 
 jobs:
-  # 发布前先跑一遍与 CI 相同的快速检查：代码/依赖坏了不该因为"推了个 tag"就变成 Release
+  # 发布门禁：与 CI 关键 job 对齐的完整检查（锁版本依赖 + lint + 类型 + 带覆盖率门槛的测试）。
+  # 此前只跑裸 pytest——代码/依赖坏了不该因为"推了个 tag"就变成 Release。
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -19,12 +20,23 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            constraints.txt
+      - name: Install dependencies (locked)
+        # -c constraints.txt：与 CI 的 test-locked-deps / 镜像构建相同的版本组合，
+        # 保证"发布出去的依赖树"就是被测试过的那一棵
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run tests
-        run: pytest tests/ -q
+          pip install -r requirements.txt -c constraints.txt -r requirements-dev.txt
+      - name: Ruff check
+        run: ruff check flask_server/ tests/ examples/ scripts/ _e2e/ server.py wsgi.py wsgi_gunicorn.py
+      - name: Mypy
+        run: mypy
+      - name: Run tests with coverage gate
+        run: pytest tests/ --cov=flask_server --cov=wsgi --cov-report=term --cov-fail-under=85
 
   release:
     needs: test

@@ -1,3 +1,9 @@
+# 可观测性栈（prometheus + alertmanager + grafana），经 `include` 引入。
+# 默认不启动；`docker compose --profile monitoring up -d` 与应用一起拉起。
+# 详见 docker-compose.monitoring.yml 与 docs/monitoring.md。
+include:
+  - docker-compose.monitoring.yml
+
 services:
   app:
     build: .
