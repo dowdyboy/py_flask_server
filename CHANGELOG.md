@@ -5,6 +5,36 @@
 
 ## [Unreleased]
 
+### 新增（定时任务调度器）
+
+- **定时任务调度器**：`flask_server/module/scheduler.py` + `scripts/scheduler.py`——
+  补上"按时间表执行"这块与任务队列配套的触发层能力：
+  - 声明：`flask_server/task/` 下 `@scheduled('name', cron='0 3 * * *')` 或
+    `@scheduled('name', every=300)` 即自动发现（与 `@task` 共用一套自动导入）；
+    cron 支持 Vixie 子集（`*` / 范围 / 步长 / 列表）与 `@daily` 等别名，按服务器
+    本地时区求值；不可满足的表达式（如 2 月 30 日）与非法参数在**声明处 fail-fast**
+  - 执行模式（`SCHEDULER_EXECUTION=auto|queue|direct`）：`auto` 按有无 `REDIS_URL`
+    自动选择——queue 模式入队任务队列由 worker 执行（重试/死信/状态查询/重放全部
+    复用任务队列机制）；direct 模式在调度器进程内直接执行（每次触发一个线程，
+    在途保护：上一次未结束跳过本次记 busy）。显式 queue 但未配置 Redis 时启动失败
+  - 多实例去重：配置 Redis 时每次触发抢 `SET NX` 锁（键含触发时刻，TTL=周期+宽限期），
+    同一触发至多被一个实例处理；锁后端故障尽力去重（告警放行，不停摆）；
+    未配置 Redis 时无锁，只应运行一个实例（banner 对"内嵌+多 worker+无 Redis"告警）
+  - 错过触发（misfire）：`SCHEDULER_MISFIRE_GRACE`（默认 60s）宽限期内恢复后补执行
+    一次，超过则跳过（不追赶，避免停机重启后触发风暴）
+  - 运行：独立进程 `python scripts/scheduler.py`（`--list` 查看计划；无计划时退出码 0
+    避免容器重启循环，与 worker 同约定）；开发便利 `SCHEDULER_EMBEDDED=true` 内嵌
+    Web 进程（启动失败降级为不启动并告警，不拖垮 HTTP 服务）
+  - 可观测性：新指标 `scheduler_jobs_total{result}`（success/error/enqueued/misfire/
+    busy/lock_held）；`Scheduler.status()` 状态快照（下次触发/上次结果/运行次数等）
+  - 配置：`SCHEDULER_EMBEDDED` / `SCHEDULER_EXECUTION` / `SCHEDULER_MISFIRE_GRACE`
+  - 文档：`docs/scheduler.md`（三步接入/执行模式/cron 参考/语义保证/部署注意）；
+    README、architecture、configuration、api-conventions、monitoring 同步；
+    `make scheduler`；examples 新增 `task/scheduled_demo.py`
+  - 测试：`tests/test_scheduler.py` 75 例（cron 解析/装饰器/引擎 direct+queue/
+    触发锁/misfire/busy/生命周期边界（僵尸循环保护、停止超时、循环异常）/
+    单例函数/配置回退/banner/CLI/内嵌降级）
+
 ### 新增（P0 生产就绪补强）
 
 - **可观测性一键栈**：`docker-compose.monitoring.yml`（prometheus + alertmanager + grafana，

@@ -99,6 +99,9 @@
 | `TASK_STATUS_MAX` | `10000` | 内存后端状态表上限（防内存无界增长） |
 | `TASK_RESERVE_TIMEOUT` | `2` | 单次出队阻塞时长（秒）：越小空转越频繁，越大停止响应越慢。Redis 后端的 socket 读超时会自动按此值放大（`max(5, 该值+2)`），不会因阻塞时长超过 socket 超时而误判后端不可用 |
 | `TASK_WORKER_EMBEDDED` | `false` | 是否在 Web 进程内嵌任务消费者（开发便利；生产用 `scripts/worker.py`） |
+| `SCHEDULER_EMBEDDED` | `false` | 是否在 Web 进程内嵌定时调度器（开发便利；生产用 `scripts/scheduler.py`）。详见 [定时任务](scheduler.md) |
+| `SCHEDULER_EXECUTION` | `auto` | 调度执行模式：`auto`（有 `REDIS_URL` 走 `queue`，否则 `direct`）/ `queue` / `direct`；`queue` 未配 `REDIS_URL` 时启动失败 |
+| `SCHEDULER_MISFIRE_GRACE` | `60` | 错过触发的宽限期（秒，须 > 0）：停机期间错过的触发在宽限期内补执行一次，超过则跳过 |
 
 ## 数据库
 

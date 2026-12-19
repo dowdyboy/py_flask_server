@@ -8,6 +8,9 @@
 - ⚡ **零注册接口**：在 `controller/` 新建文件定义 `blp`，路由自动注册
 - 🔌 **TCP/UDP 协议服务器**：在 `handler/` 新建文件注册装饰器处理器即接收 TCP/UDP 消息（分隔符/固定长度/帧头帧尾/raw 四种定界；**UDP** 返回 bytes 自动回发，**TCP** 需在处理器里自行 `conn.sendall`）
 - 🧵 **后台任务队列**：`task/` 建文件定义任务即自动发现；Redis Streams 持久化、重试退避、死信、状态查询、死信重放 CLI
+- ⏰ **定时任务调度器**：`task/` 建文件用 `@scheduled` 声明 cron/固定间隔计划即生效；
+  有 Redis 入队交 worker 执行（复用重试/死信），无 Redis 在调度器进程内直接执行；
+  Redis 触发锁保证多实例同一触发至多执行一次，错过触发按宽限期补执行
 - ✅ **参数校验 + Swagger**：flask-smorest 自动校验入参并生成 `/docs` 文档；OpenAPI 声明 `X-AUTH-TOKEN` 安全方案
 - 🔐 **认证骨架**：注册/登录/双 Token/改密/登出所有设备/refresh 重用检测（默认关闭，一键开启）
 - 📄 **HTTP 约定**：统一响应 + 错误码枚举、分页工具（`paginate` + `PageSchema`）、ETag/304、
@@ -58,7 +61,7 @@ py_flask_server/
 │   ├── component/             # 组件：认证 / 限流 / Prometheus / 拦截器
 │   ├── controller/            # 路由层（★ 新建文件即自动注册）
 │   ├── handler/               # 协议处理器层（★ 新建文件即接收 TCP/UDP 消息）
-│   ├── task/                  # 后台任务层（★ 新建文件即被 worker 发现）
+│   ├── task/                  # 后台任务层（★ 新建文件即被 worker 发现；@scheduled 定时计划同在此声明）
 │   ├── schema/                # marshmallow 校验 Schema
 │   ├── service/               # 业务层（简单业务可省略）
 │   ├── model/po/              # ORM 模型
@@ -66,7 +69,7 @@ py_flask_server/
 │   └── util/                  # 工具：日志 / 加密 / ID / 异步任务 / banner
 ├── examples/                  # 可运行的教学样例（含 api.http 测试集）
 ├── scripts/                   # 脚手架 / 迁移 / 任务消费者 / 冒烟与压测脚本
-├── tests/                     # 754 个用例（门槛 85%；实测 91.97%）
+├── tests/                     # 859 个用例（门槛 85%；实测 92.62%）
 ├── webui/                     # 静态前端（webui_controller 提供页面与静态资源）
 ├── storage/                   # 上传文件根目录（运行期生成，勿提交）
 ├── deployments/               # ARMv7 等离线部署资料
@@ -78,7 +81,7 @@ py_flask_server/
 └── server.py / wsgi.py / wsgi_gunicorn.py   # 三个启动入口
 ```
 
-> 覆盖率快照（2026-12-10）：`pytest tests/ --cov=flask_server --cov=wsgi --cov-report=term` 实测 **91.97%**（门槛 85%）。754 个用例中 6 个默认跳过——1 个依赖可选包 Flask-SocketIO，5 个是需真实 Redis 的 `redis_live` 用例（CI 的 `test-redis` job 会跑它们）。
+> 覆盖率快照（2026-12-19）：`pytest tests/ --cov=flask_server --cov=wsgi --cov-report=term` 实测 **92.62%**（门槛 85%）。859 个用例中 6 个默认跳过——1 个依赖可选包 Flask-SocketIO，5 个是需真实 Redis 的 `redis_live` 用例（CI 的 `test-redis` job 会跑它们）。
 
 ## 🔧 常用命令
 
@@ -92,6 +95,7 @@ make verify     # 真实环境自检（MySQL/Redis 全链路，需配置 .env）
 make smoke-gunicorn  # 多进程冒烟（Linux/WSL；校验协议服务器不被重复绑定）
 make e2e        # 真实环境端到端（仅手动：需 MySQL/Redis/Docker，见 _e2e/README.md）
 make worker     # 启动任务队列消费者        python scripts/worker.py --concurrency 4
+make scheduler  # 启动定时任务调度器        python scripts/scheduler.py（--list 查看计划）
 make migrate m="create users table"  # 生成迁移   make upgrade   # 执行迁移
 python scripts/scaffold.py my_project   # 生成新项目
 ```
@@ -105,6 +109,7 @@ python scripts/scaffold.py my_project   # 生成新项目
 | [配置说明](docs/configuration.md) | 环境变量表、APP_ENV 预设档、依赖说明 |
 | [TCP/UDP 协议服务器](docs/protocol-servers.md) | 在 handler/ 注册处理器接收 TCP/UDP 消息（帧格式/回发/部署注意） |
 | [任务队列](docs/task-queue.md) | 后台任务：定义/入队/消费、重试与死信、状态查询、运维 |
+| [定时任务](docs/scheduler.md) | 调度器：@scheduled 声明 cron/间隔计划、执行模式、触发锁与 misfire 语义 |
 | [部署指南](docs/deployment.md) | Docker、生产入口选型、健康检查、安全建议 |
 | [API 约定](docs/api-conventions.md) | 统一响应、错误码表、分页/ETag、认证、限流 |
 | [开发与 FAQ](docs/development.md) | 测试、lint、类型检查、E2E、发布流程、常见问题 |

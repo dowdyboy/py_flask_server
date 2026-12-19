@@ -8,7 +8,8 @@ from werkzeug.serving import is_running_from_reloader
 from flask_server.wsgi import app
 from flask_server import config
 from flask_server.module import (
-    start_embedded_task_worker, start_protocol_servers, stop_protocol_servers,
+    start_embedded_scheduler, start_embedded_task_worker, start_protocol_servers,
+    stop_protocol_servers, stop_scheduler,
 )
 from flask_server.util.banner import print_startup_banner
 
@@ -39,6 +40,8 @@ if __name__ == '__main__':
         start_protocol_servers()
     # 内嵌任务消费者（TASK_WORKER_EMBEDDED=true，开发便利；生产用 scripts/worker.py）
     start_embedded_task_worker(app=app)
+    # 内嵌调度器（SCHEDULER_EMBEDDED=true，开发便利；生产用 scripts/scheduler.py）
+    start_embedded_scheduler(app=app)
 
     try:
         # 启动服务（部署、支持websocket）
@@ -47,5 +50,6 @@ if __name__ == '__main__':
         else:
             app.run(host=config.host, debug=config.debug, port=config.port)
     finally:
-        # 退出时停止协议服务器（atexit 亦有兜底）
+        # 退出时停止调度器与协议服务器（atexit 亦有兜底）
+        stop_scheduler()
         stop_protocol_servers()

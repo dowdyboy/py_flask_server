@@ -394,6 +394,24 @@ class Config:
         # 注意：内存后端下任务只在"入队的进程内"可见，内嵌 worker 才能在单进程里跑通全链路
         self.task_worker_embedded = os.environ.get('TASK_WORKER_EMBEDDED', 'false').lower() in ('1', 'true', 'yes')
 
+        # 定时任务调度器（flask_server/module/scheduler.py + scripts/scheduler.py）
+        # 触发层：task/ 下用 @scheduled 声明 cron/固定间隔计划，到点触发任务
+        # （queue 模式入队由 worker 执行；direct 模式在调度器进程内直接执行）
+        self.scheduler_embedded = os.environ.get('SCHEDULER_EMBEDDED', 'false').lower() in ('1', 'true', 'yes')
+        # 执行模式：auto（默认，有 REDIS_URL 用 queue，否则 direct）/ queue / direct
+        self.scheduler_execution = (os.environ.get('SCHEDULER_EXECUTION', 'auto') or 'auto').strip().lower()
+        if self.scheduler_execution not in ('auto', 'queue', 'direct'):
+            # 拼错会静默走 auto（行为分裂），与其他枚举配置一致：告警并回退默认
+            self.scheduler_execution = _warn_invalid(
+                'SCHEDULER_EXECUTION', self.scheduler_execution, 'must be auto/queue/direct', 'auto')
+        # 错过触发的宽限期（秒）：调度器停机期间错过的触发，宽限期内恢复后补执行一次，
+        # 超过则跳过（不追赶，避免长时间停机后重启造成"触发风暴"）。≤0 非法回退默认
+        self.scheduler_misfire_grace = _parse_int('SCHEDULER_MISFIRE_GRACE', 60)
+        if self.scheduler_misfire_grace <= 0:
+            print(f'[Config WARNING] SCHEDULER_MISFIRE_GRACE={self.scheduler_misfire_grace!r} '
+                  'is invalid (must be > 0), using default 60')
+            self.scheduler_misfire_grace = 60
+
         # 雪花 ID 机器标识（多副本部署时每个进程/副本应配置不同值；未配置时按
         # (crc32(hostname) + pid) % 32 派生——容器内 hostname 可区分副本，但仍非严格保证）
         # 非法（非数字）或越界（非 0-31）时告警并视为未配置，避免 KeyGenerator 初始化崩溃

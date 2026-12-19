@@ -263,6 +263,7 @@ class ArticleView(MethodView):
 | `auth_login_locked_total` | _无_ | 因登录锁定被拒绝（429 / code 4003）的登录次数；不按用户名/IP 打标签（避免高基数与账号信息泄漏） |
 | `task_processed_total` | `result` | 任务执行结果：`succeeded` / `retried` / `dead`（固定低基数） |
 | `task_rejected_total` | `reason` | 任务**未执行**即被拒绝/进入死信的数量：`reason="unavailable"`（队列后端不可用，`reserve` 失败）、`reason="unregistered"`（任务名未注册）、`reason="max_retries"`（handler 重试耗尽） |
+| `scheduler_jobs_total` | `result` | 调度器触发结果：`success` / `error`（direct 执行失败或入队失败）、`enqueued`（queue 模式入队成功）、`misfire`（错过触发超宽限期跳过）、`busy`（上一次触发在途跳过）、`lock_held`（触发锁被其它实例持有跳过） |
 
 > 标签值全部来自固定集合（不取请求路径、用户名等用户输入），保证低基数、避免指标基数爆炸。
 > 业务代码通过 `flask_server.component.metrics._inc(counter, **labels)` 自增：`METRICS_ENABLED=false`、

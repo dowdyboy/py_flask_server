@@ -5,7 +5,8 @@ import threading
 from flask_server.wsgi import app
 from flask_server import config
 from flask_server.module import (
-    start_embedded_task_worker, start_protocol_servers, stop_protocol_servers,
+    start_embedded_scheduler, start_embedded_task_worker, start_protocol_servers,
+    stop_protocol_servers,
 )
 from flask_server.util import Logger
 from flask_server.util.banner import print_startup_banner
@@ -26,12 +27,25 @@ GRACEFUL_TIMEOUT = 15
 
 # 内嵌任务消费者（TASK_WORKER_EMBEDDED=true 时由 main() 赋值，关闭时先停它）
 _embedded_worker = None
+# 内嵌调度器（SCHEDULER_EMBEDDED=true 时由 main() 赋值；关闭时最先停它：
+# 调度任务可能用到 DB/Redis，必须在释放依赖之前停止触发）
+_embedded_scheduler = None
 
 
 def _cleanup_resources():
-    """停止内嵌 worker / 协议服务器 → 释放 DB 连接池 / Redis / 线程池（幂等，可被多次调用）"""
+    """停止内嵌调度器/worker / 协议服务器 → 释放 DB 连接池 / Redis / 线程池（幂等，可被多次调用）"""
 
-    # 内嵌任务在 Web 进程内执行：先停它，避免 DB 被 dispose 后仍在跑的任务报错
+    # 内嵌调度器先停：不再触发新任务，等在途 direct 执行完成（任务可能用到 DB）
+    global _embedded_scheduler
+    if _embedded_scheduler is not None:
+        try:
+            _embedded_scheduler.stop()
+            Logger.info('Embedded scheduler stopped')
+        except Exception as e:
+            Logger.warn(f'Embedded scheduler stop error: {e}')
+        _embedded_scheduler = None
+
+    # 内嵌任务在 Web 进程内执行：再停它，避免 DB 被 dispose 后仍在跑的任务报错
     global _embedded_worker
     if _embedded_worker is not None:
         try:
@@ -187,7 +201,7 @@ def _waitress_options():
 
 def main():
     """启动 waitress 生产服务器（单进程多线程）"""
-    global _embedded_worker
+    global _embedded_worker, _embedded_scheduler
     # waitress 是单进程多线程：必须显式传 worker_num=1，否则 _multi_worker 会去读
     # WORKER_NUM（.env.example 为 gunicorn 设的 4），误报一串"多 worker"告警
     print_startup_banner(worker_num=1)
@@ -195,6 +209,8 @@ def main():
     start_protocol_servers()
     # 内嵌任务消费者（TASK_WORKER_EMBEDDED=true；生产建议独立进程跑 scripts/worker.py）
     _embedded_worker = start_embedded_task_worker(app=app)
+    # 内嵌调度器（SCHEDULER_EMBEDDED=true；生产建议独立进程跑 scripts/scheduler.py）
+    _embedded_scheduler = start_embedded_scheduler(app=app)
 
     options = _waitress_options()
     server = create_server(app, **options)

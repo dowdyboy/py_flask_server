@@ -11,6 +11,10 @@ from .task_queue import (
     get_task_status, registry as task_registry, task_queue_stats,
 )
 from .task_worker import TaskWorker, start_worker
+from .scheduler import (
+    Scheduler, JobLock, CronSchedule, IntervalSchedule, ScheduledSpec, ScheduleRegistry,
+    schedule_registry, scheduled, get_scheduler, start_scheduler, stop_scheduler,
+)
 from ..config import config
 
 # 导出所有的功能模块
@@ -31,6 +35,11 @@ __all__ = [
     'task_registry', 'enqueue_task', 'get_task_status', 'get_task_queue',
     'task_queue_stats', 'TaskQueueUnavailable', 'TaskNotFound',
     'TaskWorker', 'start_worker',
+    # 定时任务调度器（触发层；@scheduled 声明的计划在 task/ 下随任务一起自动发现）
+    'Scheduler', 'JobLock', 'CronSchedule', 'IntervalSchedule', 'ScheduledSpec',
+    'ScheduleRegistry', 'schedule_registry', 'scheduled',
+    'get_scheduler', 'start_scheduler', 'stop_scheduler',
+    'start_embedded_scheduler',
 ]
 
 
@@ -101,4 +110,34 @@ def start_embedded_task_worker(app=None):
     except TaskQueueUnavailable as e:
         Logger.error('内嵌任务 worker 未启动（任务队列不可用），HTTP 服务继续运行：'
                      f'{e}')
+        return None
+
+
+def start_embedded_scheduler(app=None):
+    """SCHEDULER_EMBEDDED=true 时在 Web 进程内启动调度器（开发/单进程便捷模式）。
+
+    生产建议用独立进程 `python scripts/scheduler.py`：可独立扩容/重启，
+    不与 Web 线程争资源；gunicorn 多 worker 更必须独立部署（每个 worker 都会
+    触发，无 REDIS_URL 时没有锁去重）。
+
+    Returns:
+        Scheduler | None: 未启用 / 未注册任何调度 / 启动失败时返回 None
+        （调度器问题绝不拖垮 Web 进程，与内嵌 worker 的降级策略一致）
+    """
+    from ..util import Logger
+    if not config.scheduler_embedded:
+        return None
+    # 计划与任务同在 flask_server/task/ 下：自动导入时 @scheduled 一并注册
+    from ..task import auto_import_tasks
+    auto_import_tasks()
+    if not schedule_registry.names:
+        Logger.warn('SCHEDULER_EMBEDDED=true 但未注册任何调度计划'
+                    '（flask_server/task/ 下用 @scheduled 声明）')
+        return None
+    try:
+        return start_scheduler(app=app)
+    except Exception as e:
+        # 配置/启动失败（如 execution=queue 但未配置 REDIS_URL）不能拖垮 Web 进程：
+        # 降级为"不启动并明确告警"，HTTP 服务照常可用
+        Logger.error(f'内嵌调度器未启动，HTTP 服务继续运行：{e}')
         return None

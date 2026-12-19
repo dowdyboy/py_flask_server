@@ -71,7 +71,7 @@
 | `flask_server/config.py` | 配置解析、`Config`、`ConfigProxy` | 改配置项需新增字段 |
 | `flask_server/controller/` | 路由与入参校验 | ✅ 自动注册 Blueprint / `register(app)` |
 | `flask_server/handler/` | TCP/UDP 消息处理器 | ✅ 自动导入并注册装饰器 |
-| `flask_server/task/` | 后台任务（`@task` 声明） | ✅ worker 启动时自动导入（`auto_import_tasks`） |
+| `flask_server/task/` | 后台任务（`@task` 声明）与定时计划（`@scheduled` 声明） | ✅ worker/调度器启动时自动导入（`auto_import_tasks`） |
 | `flask_server/service/` | 业务编排（可选层） | ❌ 需被 controller 调用 |
 | `flask_server/model/po/` | 声明式 ORM 模型 | ❌ 需在 `po/__init__.py` 手动 `from .xxx import XxxPO`（无目录扫描），否则不进入迁移检测 |
 | `flask_server/module/` | 基础设施单例（DB / 缓存 / 存储 / 协议服务器 / 任务队列） | 需在 `module/__init__.py` 导出 |
@@ -108,6 +108,8 @@ server.py（开发）        wsgi.py（waitress 生产）        wsgi_gunicorn.p
 \* `server.py` 在 debug + reloader 模式下只由**子进程**启动协议服务器，避免父子抢端口。
 † 仅 `TASK_WORKER_EMBEDDED=true` 且已注册任务时启动；内存后端下任务只在入队的进程内可见，
   多进程部署请改用独立 `scripts/worker.py`（消费 Redis 队列）。
+‡ 内嵌调度器仅 `SCHEDULER_EMBEDDED=true` 且已注册 `@scheduled` 计划时启动；生产建议独立
+  `scripts/scheduler.py`（gunicorn 多 worker 下每个 worker 都内嵌会重复触发）。
 
 ### create_app() 装配顺序
 
@@ -265,6 +267,20 @@ def on_message(conn, data, addr):
 
 保存即生效；服务器由入口的 `start_protocol_servers()` 启动（`TCP_ENABLED=true`）。
 
+### 新增一个定时任务
+
+```python
+# flask_server/task/cleanup.py（与 @task 同目录，自动发现共用一套导入）
+from flask_server.module.scheduler import scheduled
+
+@scheduled('daily_cleanup', cron='0 3 * * *')    # 或 every=300（每 5 分钟）
+def daily_cleanup():
+    ...
+```
+
+运行：`python scripts/scheduler.py`（独立进程）或 `SCHEDULER_EMBEDDED=true` 内嵌 Web 进程。
+执行模式与触发锁详见 [定时任务](scheduler.md)。
+
 ### 新增一个横切组件（中间件）
 
 1. `component/my_component.py` 提供 `def init_my_component(app, cfg=None)`
@@ -287,6 +303,7 @@ def on_message(conn, data, addr):
 | 加缓存/队列/对象存储 | `module/` + `module/__init__.py` |
 | 加配置项 | `config.py::Config` + `.env.example` + `docs/configuration.md` |
 | 加协议接入 | `handler/` + 配置 `TCP_*/UDP_*` |
+| 加定时任务 | `task/` 下 `@scheduled`（cron/间隔）+ 运行 `scripts/scheduler.py` |
 | 改统一响应/错误码 | `util/grace_result.py` + `factory.py` 的异常处理 |
 | 改启动/关闭行为 | `server.py` / `wsgi.py` / `wsgi_gunicorn.py` |
 

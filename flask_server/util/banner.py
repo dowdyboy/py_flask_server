@@ -24,9 +24,17 @@ def build_banner():
         f'  TCP        : {_status(config.tcp_enabled, f"{config.tcp_host}:{config.tcp_port}")}',
         f'  UDP        : {_status(config.udp_enabled, f"{config.udp_host}:{config.udp_port}")}',
         f'  TASK QUEUE : {_task_queue_desc()}',
+        f'  SCHEDULER  : {_scheduler_desc()}',
         '└────────────────────────────────────────────────────────────────────────┘',
     ]
     return lines
+
+
+def _scheduler_desc():
+    """调度器摘要：内嵌模式与执行方式（独立进程由 scripts/scheduler.py 自行打印）"""
+    if config.scheduler_embedded:
+        return f'ON embedded mode={config.scheduler_execution} grace={config.scheduler_misfire_grace}s'
+    return 'OFF (standalone: scripts/scheduler.py)'
 
 
 def _task_queue_desc():
@@ -101,6 +109,13 @@ def check_production_config(worker_num=None):
         warnings.append('TASK_WORKER_EMBEDDED=true 且未配置 REDIS_URL：进程内内存队列只在'
                         '"入队的那个进程"可见，多 worker 下任务不会被消费；'
                         '请配置 REDIS_URL 并独立运行 scripts/worker.py')
+    if config.scheduler_embedded and not config.redis_url and _multi_worker(worker_num):
+        warnings.append('SCHEDULER_EMBEDDED=true 且未配置 REDIS_URL：触发锁依赖 Redis 去重，'
+                        '无锁时每个 worker 都会独立触发全部定时任务（重复执行）；'
+                        '请配置 REDIS_URL，或改为独立进程运行 scripts/scheduler.py')
+    if config.scheduler_embedded and config.scheduler_execution == 'queue' and not config.redis_url:
+        warnings.append('SCHEDULER_EMBEDDED=true 且 SCHEDULER_EXECUTION=queue 但未配置 REDIS_URL：'
+                        'queue 模式依赖 Redis 入队，内嵌调度器会启动失败并降级为不启动')
     if _multi_worker(worker_num) and config.snowflake_worker_id is None:
         # worker_id 派生只有 32 个槽，撞号概率按生日问题上升：2 副本≈3%、4 副本≈18%、
         # 8 副本≈61%。撞号且同毫秒发号 → 完全相同的 ID → 主键冲突/覆盖。

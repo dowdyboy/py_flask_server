@@ -1,14 +1,17 @@
 # APScheduler 定时任务示例（教学参考，不在工程运行路径内）
 #
-# 启用步骤：
+# ⚠️ 框架已内置定时任务调度器（cron/固定间隔 + 多实例触发锁 + misfire 宽限）：
+#    常规需求请优先用内置调度器，见 examples/task/scheduled_demo.py 与 docs/scheduler.md。
+#    本文件保留 APScheduler 接法，仅供需要更高级能力的场景参考
+#    （时区数据库、一次性任务、作业存储、复杂 misfire 策略等）。
+#
+# 启用步骤（仅高级场景）：
 #   1. pip install APScheduler
-#   2. 将下方代码合并到 flask_server/factory.py（或独立模块并在 create_app 中调用）
+#   2. 将下方代码合并到独立模块并在入口/工厂中调用
 #   3. 注意事项：
 #      - gunicorn 多 worker 下每个进程都会运行调度器 → 任务会重复执行；
 #        生产环境建议单 worker 运行调度器，或用分布式锁（如 Redis SETNX）保证单次执行
-#
-# 接入工程：将下方代码放入 flask_server/module/scheduler.py，
-# 并在 flask_server/__init__.py 中 `from .module.scheduler import start_scheduler` 调用。
+#        （内置调度器已处理这两点：独立 scripts/scheduler.py + Redis 触发锁）
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from flask_server.util import Logger

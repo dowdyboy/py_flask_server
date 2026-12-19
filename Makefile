@@ -1,7 +1,7 @@
 # Flask Server 常用命令
 # 用法：make <target>（Windows 可用 Git Bash / WSL；纯 Windows 环境请用 scripts/dev.ps1）
 
-.PHONY: install dev prod test lint typecheck audit migrate upgrade init scaffold verify smoke-gunicorn e2e worker help monitor-up monitor-down backup restore gen-secret
+.PHONY: install dev prod test lint typecheck audit migrate upgrade init scaffold verify smoke-gunicorn e2e worker scheduler help monitor-up monitor-down backup restore gen-secret
 
 install:            ## 安装依赖（运行时 + 开发）
 	pip install -r requirements.txt -r requirements-dev.txt
@@ -55,6 +55,9 @@ e2e:                ## 真实环境端到端（仅手动运行；需 MySQL/Redis
 
 worker:             ## 启动任务队列消费者（需先在 task/ 定义任务；多进程请配置 REDIS_URL）
 	python scripts/worker.py --concurrency 4
+
+scheduler:          ## 启动定时任务调度器（task/ 下用 @scheduled 声明计划；--list 查看）
+	python scripts/scheduler.py
 
 monitor-up:           ## 启动可观测性栈（prometheus+alertmanager+grafana，与应用同网络）
 	docker compose --profile monitoring up -d

@@ -11,6 +11,7 @@
   - auth_login_locked_total
   - task_processed_total{result}
   - task_rejected_total{reason}
+  - scheduler_jobs_total{result}
 
 标签值全部来自固定集合（不取用户输入），低基数；业务代码统一用
 `inc_*` 函数（指标未启用/依赖缺失时自动跳过，绝不影响主流程）。
@@ -54,6 +55,7 @@ class MetricsBundle:
         self.login_locked: Optional[Any] = None
         self.task_rejected: Optional[Any] = None
         self.task_processed: Optional[Any] = None
+        self.scheduler_jobs: Optional[Any] = None
         if not self.available:
             return
         # 多进程目录必须在创建 Counter/Histogram 之前存在
@@ -84,6 +86,10 @@ class MetricsBundle:
         )
         self.task_processed = Counter(
             'task_processed_total', 'Tasks processed by worker', ['result'],
+            registry=self.registry,
+        )
+        self.scheduler_jobs = Counter(
+            'scheduler_jobs_total', 'Scheduled job firings by result', ['result'],
             registry=self.registry,
         )
 
@@ -139,6 +145,11 @@ def inc_task_rejected(reason):
 def inc_task_processed(result):
     bundle = _get_bundle()
     _inc(bundle.task_processed if bundle else None, result=result)
+
+
+def inc_scheduler_job(result):
+    bundle = _get_bundle()
+    _inc(bundle.scheduler_jobs if bundle else None, result=result)
 
 
 def _route_label():
