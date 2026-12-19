@@ -7,6 +7,7 @@
 alembic==1.18.5
 apispec==6.10.0
 blinker==1.9.0
+cffi==2.1.1
 click==8.3.1
 colorama==0.4.6
 cryptography==51.0.1
@@ -23,6 +24,7 @@ MarkupSafe==3.0.3
 marshmallow==3.26.2
 packaging==25.0
 prometheus-client==0.26.0
+pycparser==3.12
 PyJWT==2.13.0
 PyMySQL==1.1.2
 python-dotenv==1.2.2

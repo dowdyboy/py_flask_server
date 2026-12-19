@@ -164,6 +164,29 @@ pip install -r requirements.txt && python scripts/freeze_constraints.py
 ```
 
 生成脚本只收录 `requirements.txt` 直接依赖及其传递依赖闭包，不会把环境里的无关包写进去。
+闭包里有包未安装时**拒绝生成**（退出码 1）——残缺的约束比没有约束更危险：历史教训是
+0.9.2 给 requirements.txt 加 cryptography 时 lock 被手工编辑，漏了它的传递依赖
+cffi/pycparser，直到 aarch64 离线打包按 wheel 元数据做闭包校验才暴露。
+`tests/test_freeze_constraints.py` 机器校验"闭包内的包都被锁定"，防这类漂移。
+
+## 离线部署包
+
+`deployments/armv7/` 与 `deployments/aarch64/` 是两种架构的离线部署包（板子无网络，
+包内自带 Python 运行时与全部 wheel，`wheels/`、`runtime/` 按约定不进 git）。
+打包/重打包已脚本化（在**有网**机器上执行）：
+
+```bash
+python scripts/build_deploy_package.py --arch armv7      # 或 aarch64；等价 make package-armv7 / package-aarch64
+python scripts/build_deploy_package.py --arch aarch64 --skip-download   # 只校验不下载
+```
+
+脚本依次做：lock 解析 → 与 requirements.txt 的范围检查（防漂移；各架构的有意排除
+如 armv7 的 cryptography 在 `ARCH_CONFIG.lock_exclusions` 声明）→ 逐包
+`pip download --no-deps` 交叉下载（不能 `-r requirements.txt` 整体解析——pip 按
+**构建机**平台评估环境标记，必然 ResolutionImpossible）→ 按**目标板环境**做依赖闭包
+校验（redis 的 async-timeout 等补丁级标记按包实际运行时 3.11.18 评估）→ 生成
+SHA256SUMS（保留注释头、LF 无 BOM、规范排序、幂等）→ 重算哈希自验。
+细节与各包的手工流程对照见各自 README 第 14 节。
 
 ## 发布流程
 

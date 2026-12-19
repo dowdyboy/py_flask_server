@@ -5,6 +5,30 @@
 
 ## [Unreleased]
 
+### 新增（freeze 锁定加固 + 部署打包脚本化 + 运维状态端点）
+
+- **freeze_constraints 加固**：闭包内有包未安装时**拒绝生成**（退出码 1）——
+  残缺的约束比没有约束更危险。历史教训：0.9.2 给 requirements.txt 加 cryptography
+  时 constraints.txt 被手工编辑，漏了它的传递依赖 cffi/pycparser，直到 aarch64
+  离线打包按 wheel 元数据做闭包校验才暴露。**重新生成 constraints.txt 补齐
+  `cffi==2.1.1` / `pycparser==3.12`**（28 → 30 个包）；新增
+  `tests/test_freeze_constraints.py` 机器校验"闭包内的包都被锁定"+ cryptography
+  的传递依赖在闭包内（防手工编辑漂移与闭包计算回归）
+- **部署打包脚本化**：`scripts/build_deploy_package.py --arch armv7|aarch64`
+  （`make package-armv7` / `make package-aarch64`）——lock 解析、与 requirements.txt
+  的范围检查（防漂移；各架构有意排除如 armv7 的 cryptography 在 ARCH_CONFIG 声明）、
+  逐包 `pip download --no-deps` 交叉下载（`--platform`；不能整体解析——pip 按构建机
+  平台评估标记）、按目标板环境做依赖闭包校验（redis 的 async-timeout 等补丁级标记
+  按包实际运行时 3.11.18 评估）、SHA256SUMS 生成（保留注释头、LF 无 BOM、规范排序、
+  幂等）、重算哈希自验。17 个单测；两个既有包验证通过（aarch64 全链路 exit 0，
+  生成内容与既有文件一致；armv7 缺 runtime tarball 时正确拒绝并给下载指引）
+- **运维状态端点**：`flask_server/controller/ops_controller.py`——
+  `GET /api/v1/ops/queue`（队列统计；后端不可用时 `available=false` + 原因，端点
+  不报 500）、`GET /api/v1/ops/scheduler`（调度器快照；本进程未运行调度器时返回
+  `running=false` + 已注册计划清单 + 说明）。`AUTH_ENABLED=true` 时由全局拦截器
+  自动保护（ops 不在豁免列表）；OpenAPI 声明 XAuthToken 安全方案；6 个测试。
+  api-conventions/task-queue/scheduler/README 文档同步
+
 ### 新增（定时任务调度器）
 
 - **定时任务调度器**：`flask_server/module/scheduler.py` + `scripts/scheduler.py`——

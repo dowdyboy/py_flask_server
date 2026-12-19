@@ -269,6 +269,19 @@ class ArticleView(MethodView):
 > 业务代码通过 `flask_server.component.metrics._inc(counter, **labels)` 自增：`METRICS_ENABLED=false`、
 > 依赖缺失或标签非法时静默跳过，绝不影响主流程。
 
+## 运维状态端点
+
+只读的运维视图（不触发任何任务、无副作用）；`AUTH_ENABLED=true` 时由全局拦截器保护
+（ops 不在豁免列表里），关闭认证时与 `/metrics` 同约定开放：
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/v1/ops/queue` | 任务队列统计：`backend`（redis/memory）、`stream`、`available`、`stats`（ready/pending/delayed/dead，内存后端另含 tracked）。队列后端不可用时 `available=false` + `error` 说明（端点本身不报 500） |
+| `GET /api/v1/ops/scheduler` | 调度器状态快照：`running`/`mode`/`lock`/`fired`/`jobs`（每个计划的下次触发、上次结果、运行次数等）。本进程未运行调度器时返回 `running=false` + `registered`（已注册计划清单）+ `note` |
+
+统一 `{code,msg,data}` 响应；OpenAPI 已声明 `XAuthToken` 安全方案。数据结构详见
+[任务队列](task-queue.md) 与 [定时任务](scheduler.md)。
+
 ## 日志与链路追踪
 
 - `Logger.debug/info/warn/error`（`flask_server.util.Logger`）；`Logger.warning` 是 `warn` 的等价别名，

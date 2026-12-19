@@ -170,6 +170,8 @@ PY
 
 **可观测性**：worker 暴露 `task_processed_total{result}`（succeeded/retried/dead）与
 `task_rejected_total{reason}`（unavailable/unregistered/max_retries），可直接做成功率/死信告警。
+HTTP 统计视图：`GET /api/v1/ops/queue`（backend/stream/ready/pending/delayed/dead；
+后端不可用时 `available=false` + 原因，见 [API 约定](api-conventions.md)）。
 
 **进程退出**：worker 收到 SIGTERM 后不再取新任务，等在途任务完成再退出；
 容器里请把 `stop_grace_period` 设得比最长任务长一点。

@@ -492,6 +492,10 @@ curl http://192.168.0.130:5000/api/v1/health
 
 ## 14. 怎么重新生成这个包（换版本 / 换板子时）
 
+> 下面的手工流程已脚本化：`python scripts/build_deploy_package.py --arch armv7`
+> （或 `make package-armv7`）自动完成"范围检查 → 逐包下载 → 闭包校验 →
+> SHA256SUMS → 自验"。手工步骤保留，用于对照与特殊场景。
+
 在有网的 x86 Linux（或 WSL）上：
 
 ```bash

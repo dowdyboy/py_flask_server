@@ -420,6 +420,10 @@ sh uninstall.sh --prefix /srv/opt   # 安装时用了 --prefix 的，指定同�
 
 ## 14. 怎么重新生成这个包（换版本 / 换板子时）
 
+> 下面的手工流程已脚本化：`python scripts/build_deploy_package.py --arch aarch64`
+> （或 `make package-aarch64`）自动完成"范围检查 → 逐包下载 → 闭包校验 →
+> SHA256SUMS → 自验"。手工步骤保留，用于对照与特殊场景。
+
 在有网的 x86 Linux（或 WSL）上：
 
 ```bash

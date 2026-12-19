@@ -13,6 +13,11 @@
     pip install -r requirements.txt -c constraints.txt
 
 只会收录 requirements.txt 中直接依赖及其传递依赖的闭包，不会把环境里其它包写进去。
+
+闭包里有包未安装时**拒绝生成**（退出码 1）：残缺的约束比没有约束更危险——
+它让人以为"已经锁定"，实际缺的包在 CI/生产装的是未锁定版本。
+（历史教训：0.9.2 加 cryptography 时 lock 被手工编辑，漏了它的传递依赖
+cffi/pycparser，直到 aarch64 离线打包才发现。）
 """
 
 import argparse
@@ -119,8 +124,12 @@ def main():
               f'拒绝覆盖 {args.output}', file=sys.stderr)
         sys.exit(1)
     if missing:
-        print(f'[WARN] 共 {len(missing)} 个包未安装，写入的锁文件不完整：'
-              f'{", ".join(missing[:5])}{"…" if len(missing) > 5 else ""}', file=sys.stderr)
+        # 不完整的 lock 比没有 lock 更危险（见模块 docstring 的历史教训）：拒绝写入
+        print(f'[ERROR] 闭包中有 {len(missing)} 个包未安装，无法生成完整锁定：'
+              f'{", ".join(missing)}', file=sys.stderr)
+        print('        请先在一个干净环境里 pip install -r requirements.txt 再重新生成',
+              file=sys.stderr)
+        sys.exit(1)
 
     # 原子替换：先写临时文件再 os.replace，避免中途失败把已有锁文件截断
     tmp_path = f'{args.output}.tmp'

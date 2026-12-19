@@ -172,6 +172,11 @@ SCHEDULER_EMBEDDED=true python server.py
 }
 ```
 
+**HTTP 视图**：`GET /api/v1/ops/scheduler` 返回同一份快照（`AUTH_ENABLED=true` 时需要
+有效 token；响应格式见 [API 约定](api-conventions.md)）。本进程未运行调度器
+（独立部署 `scripts/scheduler.py`）时返回 `running=false` + 已注册计划清单
+（`registered`）+ 说明，而不是报错。
+
 ---
 
 ## 6. 配置

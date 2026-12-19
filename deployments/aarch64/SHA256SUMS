@@ -1,17 +1,17 @@
 # SHA256 校验（在部署包根目录执行： sha256sum -c SHA256SUMS）
 # 2026-12-19 首次打包：Python 3.11.18 aarch64 运行时 + 29 个依赖 wheel
 623a370be4489d8c35c7a274be02f3007a030618cda29025780beb416c6c8861  runtime/cpython-3.11.18+20261110-aarch64-unknown-linux-gnu-install_only.tar.gz
+24d8051af161782e0743af1b04a152d007bad9772b2bca67b7ec1e8ceeb3910d  wheels/Flask_Migrate-4.1.0-py3-none-any.whl
 06d8ba9d04558022f5395e9317de03d270f3dced49cee01f89fe7a13c26f14bc  wheels/alembic-1.18.5-py3-none-any.whl
 8ff23e0de9a0ceb62ff70047241126315bd17b8d0565a567934c0156f4ddbb43  wheels/apispec-6.10.0-py3-none-any.whl
 ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc  wheels/blinker-1.9.0-py3-none-any.whl
 3311ed60d36f83378794e1009ac6258bafbf81f7888b4caa7b35a521e3f95813  wheels/cffi-2.1.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
 981153a64e25f12d547d3426c367a4857371575ee7ad18df2a6183ab0545b2a6  wheels/click-8.3.1-py3-none-any.whl
 51cc4746ce08b4c6eb6d923e2951e020f4caf4f42a9859a9e24a6fa9ca448536  wheels/cryptography-51.0.1-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
+ca1d8112ec8a6158cc29ea4858963350011b5c846a414cdb7a954aa9e967d03c  wheels/flask-3.1.2-py3-none-any.whl
 e57544d415dfd7da89a9564e1e3a9e515042df76e12130641ca6f3f2f03b699a  wheels/flask_cors-6.0.2-py3-none-any.whl
-24d8051af161782e0743af1b04a152d007bad9772b2bca67b7ec1e8ceeb3910d  wheels/Flask_Migrate-4.1.0-py3-none-any.whl
 9329d8697f8710ea6446e9b7876a4f58af2dbc02116d10ebac6f24a7c0ebdea9  wheels/flask_smorest-0.47.0-py3-none-any.whl
 4ba4be7f419dc72f4efd8802d69974803c37259dd42f3913b0dcf75c9447e0a0  wheels/flask_sqlalchemy-3.1.1-py3-none-any.whl
-ca1d8112ec8a6158cc29ea4858963350011b5c846a414cdb7a954aa9e967d03c  wheels/flask-3.1.2-py3-none-any.whl
 09f51496a0bfbaa9d74d36a52d2580d1ef5ed4fdfcff0a73730abfbbbe1403dd  wheels/greenlet-3.3.1-cp311-cp311-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl
 c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef  wheels/itsdangerous-2.2.0-py3-none-any.whl
 85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67  wheels/jinja2-3.1.6-py3-none-any.whl
