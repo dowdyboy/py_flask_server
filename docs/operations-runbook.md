@@ -140,7 +140,12 @@ tail -f /var/log/pyflask.log
 | 数据 | 重要性 | 备份方式 |
 |---|---|---|
 | MySQL 业务库 | **核心**（丢了不可再生） | `backup.py mysql`（mysqldump 逻辑备份，InnoDB 一致性快照不锁表） |
+| PostgreSQL 业务库 | **核心**（丢了不可再生） | `backup.py postgres`（pg_dump 纯 SQL + gzip，与 mysql 备份同形态） |
 | Redis | 缓存/会话/认证 token/限流计数——丢了用户需重新登录；**任务队列是工作数据**（死信可重放，见 [任务队列](task-queue.md)） | `backup.py redis`（键值逻辑备份，含剩余 TTL；stream 类键默认跳过） |
+
+`backup.py all` 按 `SQLALCHEMY_URI` 的方言自动选数据库引擎（`mysql+*` → mysqldump，
+`postgresql+*` → pg_dump）+ Redis；`mysql`/`postgres` 子命令带方言守卫（拿错引擎
+给出可操作的报错而非协议错误）。
 
 需要 Redis **整实例** RDB 快照时（迁移实例/容灾演练）：
 
@@ -159,12 +164,15 @@ docker compose cp redis:/data/dump.rdb ./backups/redis_$(date +%Y%m%d-%H%M%S).rd
 
 systemd timer 等价物（`pyflask-backup.service` + `.timer`，`OnCalendar=*-*-* 03:30:00`）。
 
-### Docker 编排下备份（mysqldump/mysql 客户端在容器内）
+### Docker 编排下备份（数据库客户端在容器内）
 
 ```bash
 # 备份：--exec-prefix 让命令在 mysql 容器内执行；-e MYSQL_PWD 把宿主环境变量
 # （脚本已设置）转发进容器——密码不出现在进程命令行里
 python scripts/backup.py mysql --exec-prefix "docker compose exec -T -e MYSQL_PWD mysql"
+
+# PostgreSQL 同理（PGPASSWORD 转发）：
+python scripts/backup.py postgres --exec-prefix "docker compose exec -T -e PGPASSWORD postgres"
 
 # 恢复演练（同服务器）：--rewrite-db 把 dump 里的库名重写为演练库，不碰生产库。
 # dump 自带 CREATE DATABASE/USE 语句，所以同服务器演练必须重写库名；
@@ -172,12 +180,20 @@ python scripts/backup.py mysql --exec-prefix "docker compose exec -T -e MYSQL_PW
 python scripts/restore.py mysql backups/mysql_appdb_<ts>.sql.gz \
     --rewrite-db appdb:appdb_drill --yes \
     --exec-prefix "docker compose exec -T -e MYSQL_PWD mysql"
+
+# PostgreSQL 演练更简单：pg_dump 纯 SQL 不带 CREATE DATABASE/USE，对象恢复到
+# --target-uri 指向的库——直接指向演练库即可，无需 rewrite：
+python scripts/restore.py postgres backups/postgres_appdb_<ts>.sql.gz \
+    --target-uri "postgresql+psycopg://u:p@127.0.0.1:5432/appdb_drill" --yes \
+    --exec-prefix "docker compose exec -T -e PGPASSWORD postgres"
 ```
 
 ### 恢复演练清单（建议每月一次）
 
 1. 取最近一份备份，恢复到**演练库**：同服务器用 `--rewrite-db appdb:appdb_drill`，
    跨服务器用 `--target-uri`。不碰生产库。
+   （PostgreSQL：直接 `--target-uri` 指向演练库，无需 rewrite；恢复是"追加式"
+   执行——同名对象已存在时对应语句报错，演练前用空库或先 drop。）
 2. 校验：`zcat 备份文件 | head -50` 看 SQL 头；演练库里抽查行数/关键键
    （Redis：`redis-cli DBSIZE`、抽查 TTL）。
 3. 用演练库起一个应用实例（改 `.env` 后 `python server.py`），过一遍核心接口。

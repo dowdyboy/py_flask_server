@@ -51,8 +51,15 @@
   pg8000 跑集成），与 `test-mysql` 对称
 - 文档：configuration.md 新增"PostgreSQL"小节（驱动选型表/裁剪系统要点/离线部署/
   URI 编码）；README 数据库特性更新；requirements 注释段与 extras 同步
-- 已知边界：`scripts/backup.py`/`restore.py`/`verify_real_env.py` 仍为 MySQL 专用
-  （PostgreSQL 备份用 pg_dump/pg_restore，文档已注明）
+- 已知边界：`scripts/verify_real_env.py` 仍为 MySQL 专用（真实环境验证工具）；
+  `scripts/backup.py` / `restore.py` 的 PostgreSQL 支持见下方"备份与恢复"条目
+- **备份与恢复脚本支持 PostgreSQL**：`backup.py postgres`（pg_dump 纯 SQL + gzip，
+  PGPASSWORD 传递密码，`--exec-prefix` 容器内执行）；`restore.py postgres`（psql
+  灌入，演练直接 `--target-uri` 指向演练库——pg_dump 不带 CREATE DATABASE/USE，
+  无需 rewrite）；`all` 子命令按 SQLALCHEMY_URI 方言自动分发；`mysql`/`postgres`
+  子命令带方言守卫（拿错引擎给可操作报错）。测试 +16 例（命令构造/密码不落
+  argv/失败删残文件/缺客户端指引/exec-prefix/方言守卫/确认门槛）。
+  runbook 与 configuration.md 同步
 - **离线部署包内置 PG 驱动**：aarch64 包 += psycopg + psycopg-binary（wheel 自带
   libpq，闭包校验 58 wheel 通过，SHA256SUMS 重算自验通过）；armv7 包 += pg8000 +
   scramp + asn1crypto（纯 Python 零系统依赖，闭包校验 35 wheel 通过）；两包 lock

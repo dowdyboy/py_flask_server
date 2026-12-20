@@ -198,8 +198,9 @@ export SQLALCHEMY_URI='sqlite:///storage/app.db'
   按架构选 manylinux wheel（x86_64/aarch64/musl 均有），pg8000 为纯 Python wheel
   全架构通用。
 - 密码含特殊字符时按 URI 规范百分号编码（`urllib.parse.quote_plus`）。
-- `scripts/backup.py` / `restore.py` 目前仅支持 MySQL（mysqldump/mysql 客户端）；
-  PostgreSQL 备份请直接用 `pg_dump` / `pg_restore`。
+- `scripts/backup.py` / `restore.py` 支持 MySQL 与 PostgreSQL（`postgres` 子命令 /
+  `all` 按方言自动分发；pg_dump/psql 经 PGPASSWORD 传递密码，容器内执行用
+  `--exec-prefix`），详见 [operations-runbook.md](operations-runbook.md)「备份与恢复」。
 
 ### 反射与迁移共存约束
 

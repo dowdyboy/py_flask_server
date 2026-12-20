@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""MySQL / Redis 恢复工具（数据保护运维脚本，backup.py 的逆操作）
+"""MySQL / PostgreSQL / Redis 恢复工具（数据保护运维脚本，backup.py 的逆操作）
 
 用法：
     # MySQL：把备份文件恢复到 SQLALCHEMY_URI 指向的库（交互确认）
@@ -8,6 +8,11 @@
     python scripts/restore.py mysql FILE --yes                 # 非交互（脚本/演练环境）
     python scripts/restore.py mysql FILE --exec-prefix "docker compose exec -T -e MYSQL_PWD mysql"
     python scripts/restore.py mysql FILE --rewrite-db appdb:appdb_drill --yes   # 同服务器演练
+
+    # PostgreSQL：把备份文件恢复到 SQLALCHEMY_URI 指向的库（交互确认）
+    python scripts/restore.py postgres backups/postgres_appdb_20261218-0330.sql.gz
+    python scripts/restore.py postgres FILE --target-uri "postgresql+psycopg://u:p@127.0.0.1:5432/appdb_drill" --yes
+    python scripts/restore.py postgres FILE --exec-prefix "docker compose exec -T -e PGPASSWORD postgres"
 
     # Redis：把逻辑备份重放到目标 db（交互确认）
     python scripts/restore.py redis backups/redis_db0_20261218-0330.jsonl.gz
@@ -21,6 +26,11 @@
       （恢复出的库名仍是备份文件里的库名，适合恢复到另一台服务器）；同服务器
       演练请用 --rewrite-db old:new 重写库名（数据里的同名字符串也会被重写，
       演练场景可接受，生产覆盖前务必核对）。
+    - PostgreSQL dump 是纯 SQL（pg_dump 默认不带 CREATE DATABASE/USE）：对象
+      恢复到 --target-uri 指向的库里——演练直接指向演练库即可，**无需
+      --rewrite-db**。恢复是"追加式"执行：同名对象已存在时对应语句报错
+      （psql 默认继续执行其余语句，结束时按错误情况返回非零）；覆盖式演练
+      请先 drop 目标库或换空库。
     - Redis 只重放备份里记录的键类型；TTL 按"备份时刻的剩余时间"续期
       （即恢复后 1 小时才过期的键，恢复后仍约 1 小时过期，不会复活成永久键）。
     - 退出码：0 = 成功；1 = 失败或用户取消。
@@ -125,6 +135,54 @@ def restore_mysql(path: Path, uri: str, exec_prefix: str = None, yes: bool = Fal
         print(f'[FAIL] mysql 退出码 {result.returncode}: {err}')
         return False
     print(f'[PASS] MySQL 恢复完成: {path.name} → {_mask_uri(uri)}')
+    return True
+
+
+def restore_postgres(path: Path, uri: str, exec_prefix: str = None, yes: bool = False) -> bool:
+    """psql 客户端执行 dump SQL（gzip 解压后经 stdin 灌入）
+
+    pg_dump 纯 SQL 不带 CREATE DATABASE/USE：对象恢复到 --target-uri 指向的
+    库里（演练直接指向演练库，无需 rewrite）。密码经 PGPASSWORD 传递
+    （与 mysql 的 MYSQL_PWD 同策略，不出现在 argv/ps 里）。
+    """
+    if not path.is_file():
+        print(f'[FAIL] 备份文件不存在: {path}')
+        return False
+    if not _confirm(f'即将把 {path.name} 恢复到 {_mask_uri(uri)}，目标库数据将被改写。', yes):
+        return False
+
+    from sqlalchemy.engine import make_url
+    url = make_url(uri)
+    if not url.database:
+        print('[FAIL] 目标 URI 未指定数据库名，无法恢复')
+        return False
+    prefix_args = shlex.split(exec_prefix) if exec_prefix else []
+    if not exec_prefix and shutil.which('psql') is None:
+        print('[FAIL] 找不到 psql：请安装 postgresql-client，或用 --exec-prefix 在容器内执行，例如：')
+        print('       python scripts/restore.py postgres FILE --exec-prefix "docker compose exec -T -e PGPASSWORD postgres"')
+        return False
+    # 容器内执行时 host/port 无意义（走本地 socket），不传；用户名必须传
+    conn_args = []
+    if url.username:
+        conn_args.append(f'--username={url.username}')
+    if not exec_prefix:
+        conn_args.insert(0, f'--host={url.host}')
+        conn_args.insert(1, f'--port={url.port or 5432}')
+
+    cmd = prefix_args + ['psql'] + conn_args + [f'--dbname={url.database}']
+    env = dict(os.environ)
+    if url.password:
+        env['PGPASSWORD'] = url.password
+
+    with gzip.open(path, 'rb') as fh:
+        payload = fh.read()
+    result = subprocess.run(cmd, input=payload, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode != 0:
+        err = result.stderr.decode('utf-8', 'replace')[-500:]
+        print(f'[FAIL] psql 退出码 {result.returncode}: {err}')
+        return False
+    print(f'[PASS] PostgreSQL 恢复完成: {path.name} → {_mask_uri(uri)}')
     return True
 
 
@@ -240,6 +298,14 @@ def main(argv=None):
                               '（CREATE/USE/数据中的同名串都会被重写）')
     p_mysql.add_argument('--yes', action='store_true', help='跳过交互确认（自动化/演练）')
 
+    p_pg = sub.add_parser('postgres', help='用 psql 客户端恢复 PostgreSQL dump 文件')
+    p_pg.add_argument('path', help='备份文件（backup.py postgres 的产物）')
+    p_pg.add_argument('--target-uri', default=None,
+                      help='覆盖 .env 的 SQLALCHEMY_URI（演练直接指向演练库，无需 rewrite）')
+    p_pg.add_argument('--exec-prefix', default=None,
+                      help='在容器内执行 psql 的前缀命令')
+    p_pg.add_argument('--yes', action='store_true', help='跳过交互确认（自动化/演练）')
+
     p_redis = sub.add_parser('redis', help='重放逻辑备份到 Redis')
     p_redis.add_argument('path', help='备份文件（backup.py redis 的产物）')
     p_redis.add_argument('--redis-url', default=None, help='覆盖 .env 的 REDIS_URL')
@@ -254,6 +320,11 @@ def main(argv=None):
         if not uri:
             print('[FAIL] 未配置 SQLALCHEMY_URI（.env 或 --target-uri）')
             return 1
+        if uri.lower().startswith('postgres'):
+            # 方言守卫：拿错引擎的报错要可操作
+            print('[FAIL] 目标是 PostgreSQL URI——请用 "restore.py postgres" 子命令'
+                  '（mysql dump 与 postgres dump 格式不同，不可混用）')
+            return 1
         rewrite = None
         if args.rewrite_db:
             if ':' not in args.rewrite_db:
@@ -267,6 +338,18 @@ def main(argv=None):
             rewrite = (old, new)
         return 0 if restore_mysql(Path(args.path), uri, exec_prefix=args.exec_prefix,
                                   yes=args.yes, rewrite_db=rewrite) else 1
+
+    if args.command == 'postgres':
+        uri = args.target_uri or config.sqlalchemy_uri
+        if not uri:
+            print('[FAIL] 未配置 SQLALCHEMY_URI（.env 或 --target-uri）')
+            return 1
+        if not uri.lower().startswith('postgres'):
+            print('[FAIL] 目标 URI 不是 PostgreSQL——postgres 子命令只接受 postgresql+* 方言'
+                  '（mysql 请用 "restore.py mysql"）')
+            return 1
+        return 0 if restore_postgres(Path(args.path), uri,
+                                     exec_prefix=args.exec_prefix, yes=args.yes) else 1
 
     redis_url = args.redis_url or config.redis_url
     if not redis_url:

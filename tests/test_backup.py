@@ -8,6 +8,7 @@ import gzip
 import io
 import json
 import os
+import subprocess
 import time
 
 import pytest
@@ -54,13 +55,14 @@ def test_cleanup_zero_retain_keeps_everything(backup_mod, tmp_path):
 # ---------------------------------------------------------------- MySQL 备份
 
 class _FakePopen:
-    """记录 argv/env 并按脚本返回退出码；stdout 是可读流"""
+    """记录 argv/env/stdin 并按脚本返回退出码；stdout 是可读流"""
 
     instances = []
 
-    def __init__(self, cmd, stdout=None, env=None):
+    def __init__(self, cmd, stdout=None, env=None, stdin=None):
         self.cmd = cmd
         self.env = env
+        self.stdin = stdin
         self.stdout = io.BytesIO(b'CREATE TABLE t(id int);\n')
         self.returncode = 0
         _FakePopen.instances.append(self)
@@ -89,6 +91,9 @@ def test_backup_mysql_password_not_in_argv(backup_mod, fake_popen, tmp_path, mon
     assert '--single-transaction' in proc.cmd
     assert '--databases' in proc.cmd and 'appdb' in proc.cmd
     assert '--host=127.0.0.1' in proc.cmd
+    # stdin 必须显式断开：子进程（docker exec -i 等）继承 stdin 时会消费
+    # 调用方脚本/管道的剩余字节（e2e 实测隐患），dump 命令本就不需要 stdin
+    assert proc.stdin == subprocess.DEVNULL
 
     out_files = list(tmp_path.glob('mysql_appdb_*.sql.gz'))
     assert len(out_files) == 1
@@ -131,6 +136,113 @@ def test_backup_mysql_exec_prefix_omits_host(backup_mod, fake_popen, tmp_path):
     assert 'mysqldump' in proc.cmd
     assert '--user=app' in proc.cmd
     assert not any(a.startswith('--host') for a in proc.cmd)   # 容器内走 socket
+
+
+# ---------------------------------------------------------------- PostgreSQL 备份
+
+def test_backup_postgres_password_not_in_argv(backup_mod, fake_popen, tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_mod.shutil, 'which', lambda name: '/usr/bin/pg_dump')
+    uri = 'postgresql+psycopg://app:secretpw@127.0.0.1:5432/appdb'
+
+    assert backup_mod.backup_postgres(uri, tmp_path) is True
+
+    proc = _FakePopen.instances[-1]
+    joined_argv = ' '.join(proc.cmd)
+    assert 'secretpw' not in joined_argv            # 密码不得出现在命令行（ps 可见）
+    assert proc.env.get('PGPASSWORD') == 'secretpw'  # 但必须经环境传递
+    assert proc.cmd[0] == 'pg_dump'
+    assert '--host=127.0.0.1' in proc.cmd
+    assert '--port=5432' in proc.cmd
+    assert '--username=app' in proc.cmd
+    assert '--dbname=appdb' in proc.cmd
+    # 同 mysql：stdin 显式断开（管道/cron 上下文的脚本字节不被子进程消费）
+    assert proc.stdin == subprocess.DEVNULL
+
+    out_files = list(tmp_path.glob('postgres_appdb_*.sql.gz'))
+    assert len(out_files) == 1
+    with gzip.open(out_files[0], 'rb') as fh:
+        assert b'CREATE TABLE' in fh.read()
+
+
+def test_backup_postgres_failure_removes_partial_file(backup_mod, fake_popen, tmp_path, monkeypatch):
+    monkeypatch.setattr(backup_mod.shutil, 'which', lambda name: '/usr/bin/pg_dump')
+
+    class _FailingPopen(_FakePopen):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.returncode = 1
+
+    monkeypatch.setattr('subprocess.Popen', _FailingPopen)
+
+    assert backup_mod.backup_postgres(
+        'postgresql+psycopg://u:p@h:5432/db', tmp_path) is False
+    assert list(tmp_path.glob('postgres_*.sql.gz')) == []   # 不完整文件必须被删除
+
+
+def test_backup_postgres_missing_pg_dump_guides_exec_prefix(backup_mod, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(backup_mod.shutil, 'which', lambda name: None)
+
+    rc = backup_mod.backup_postgres('postgresql+psycopg://u:p@h:5432/db', tmp_path)
+    assert rc is False
+    # 提示里必须给出容器内执行的替代方案
+    assert '--exec-prefix' in capsys.readouterr().out
+
+
+def test_backup_postgres_exec_prefix_omits_host(backup_mod, fake_popen, tmp_path):
+    uri = 'postgresql+psycopg://app:pw@postgres:5432/appdb'
+
+    assert backup_mod.backup_postgres(
+        uri, tmp_path,
+        exec_prefix='docker compose exec -T -e PGPASSWORD postgres') is True
+
+    proc = _FakePopen.instances[-1]
+    # exec 前缀原样在前，其后是 pg_dump 与连接参数（容器内走 socket，无 --host）
+    assert proc.cmd[:6] == ['docker', 'compose', 'exec', '-T', '-e', 'PGPASSWORD']
+    assert 'pg_dump' in proc.cmd
+    assert '--username=app' in proc.cmd
+    assert not any(a.startswith('--host') for a in proc.cmd)
+
+
+def test_cleanup_covers_postgres_files(backup_mod, tmp_path):
+    """postgres_*.sql.gz 也属于可清理的备份产物"""
+    old = tmp_path / 'postgres_appdb_20200101-000000.sql.gz'
+    old.write_bytes(b'x')
+    _age(old, 10)
+
+    backup_mod.cleanup_old_backups(tmp_path, retain_days=7)
+    assert not old.exists()
+
+
+def test_backup_all_dispatches_postgres_scheme(backup_mod, fake_popen, tmp_path, monkeypatch):
+    """all 子命令按 URI 方言自动分发：postgres URI → pg_dump"""
+    monkeypatch.setattr(backup_mod.shutil, 'which', lambda name: '/usr/bin/pg_dump')
+    monkeypatch.setattr(backup_mod.config, 'redis_url', None)
+
+    rc = backup_mod.main(['all', '--database-uri',
+                          'postgresql+psycopg://u:p@h:5432/db',
+                          '--output-dir', str(tmp_path)])
+    # redis 未配置 → 整体 rc=1，但数据库分发必须发生
+    assert rc == 1
+    procs = [p for p in _FakePopen.instances if 'pg_dump' in p.cmd]
+    assert len(procs) == 1
+    assert list(tmp_path.glob('postgres_db_*.sql.gz'))
+
+
+def test_backup_mysql_subcommand_rejects_postgres_uri(backup_mod, tmp_path, capsys):
+    """方言守卫：mysql 子命令拿 postgres URI → 可操作的报错（而非 mysqldump 协议错误）"""
+    rc = backup_mod.main(['mysql', '--mysql-uri',
+                          'postgresql+psycopg://u:p@h:5432/db',
+                          '--output-dir', str(tmp_path)])
+    assert rc == 1
+    assert 'backup.py postgres' in capsys.readouterr().out
+
+
+def test_backup_postgres_subcommand_rejects_mysql_uri(backup_mod, tmp_path, capsys):
+    rc = backup_mod.main(['postgres', '--postgres-uri',
+                          'mysql+pymysql://u:p@h:3306/db',
+                          '--output-dir', str(tmp_path)])
+    assert rc == 1
+    assert 'backup.py mysql' in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- Redis 逻辑备份

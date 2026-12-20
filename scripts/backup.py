@@ -1,22 +1,29 @@
 #!/usr/bin/env python
-"""MySQL / Redis 备份工具（数据保护运维脚本）
+"""MySQL / PostgreSQL / Redis 备份工具（数据保护运维脚本）
 
 用法：
     python scripts/backup.py mysql                       # 备份 SQLALCHEMY_URI 指向的库
+    python scripts/backup.py postgres                    # 备份 PostgreSQL 库（pg_dump）
     python scripts/backup.py redis                       # 逻辑备份 REDIS_URL 的键值数据
-    python scripts/backup.py all                         # 两者都备
+    python scripts/backup.py all                         # 数据库（按 URI 方言自动选）+ Redis
 
     python scripts/backup.py mysql --output-dir /data/backups --retain 14
     python scripts/backup.py mysql --exec-prefix "docker compose exec -T -e MYSQL_PWD mysql"
+    python scripts/backup.py postgres --exec-prefix "docker compose exec -T -e PGPASSWORD postgres"
     python scripts/backup.py redis --all-dbs
 
 说明：
     - 连接串读项目根 .env（SQLALCHEMY_URI / REDIS_URL，环境变量优先），也可用
-      --mysql-uri / --redis-url 显式覆盖（优先级最高）。
+      --mysql-uri / --postgres-uri / --redis-url 显式覆盖（优先级最高）。
     - MySQL：mysqldump --single-transaction（InnoDB 一致性快照，不锁表）+ gzip。
       宿主机需要 mysqldump（mysql-client 包）；MySQL 跑在容器里时用 --exec-prefix
       在容器内执行（密码经 MYSQL_PWD 环境变量传递，不出现在进程命令行里），
       完整命令示例见 docs/operations-runbook.md「备份与恢复」。
+    - PostgreSQL：pg_dump 纯 SQL + gzip（与 mysql 备份同形态，可移植可 grep；
+      恢复用 psql，见 restore.py postgres）。宿主机需要 pg_dump（postgresql-client
+      包）；容器内执行用 --exec-prefix（密码经 PGPASSWORD 传递，同 mysql 的
+      环境变量策略）。`all` 子命令按 SQLALCHEMY_URI 的方言自动选引擎
+      （mysql+* → mysqldump；postgresql+* → pg_dump）。
     - Redis：逻辑备份（SCAN + 按类型导出，含剩余 TTL），适合缓存/会话/计数器等
       键值数据；**不是** RDB 文件级快照。需要整实例快照时用 redis-cli --rdb 或
       容器内 BGSAVE（命令见 runbook）。stream 类型的键（任务队列）默认跳过——
@@ -46,6 +53,7 @@ from flask_server import config                                # noqa: E402  （
 DEFAULT_OUTPUT_DIR = 'backups'
 DEFAULT_RETAIN_DAYS = 7
 MYSQL_FILE_GLOB = 'mysql_*.sql.gz'
+PG_FILE_GLOB = 'postgres_*.sql.gz'
 REDIS_FILE_GLOB = 'redis_*.jsonl.gz'
 # 逻辑备份格式版本（restore.py 校验；改结构时同步升级）
 BACKUP_FORMAT_VERSION = 1
@@ -75,7 +83,7 @@ def cleanup_old_backups(output_dir: Path, retain_days: int):
         return
     cutoff = time.time() - retain_days * 86400
     removed = []
-    for pattern in (MYSQL_FILE_GLOB, REDIS_FILE_GLOB):
+    for pattern in (MYSQL_FILE_GLOB, PG_FILE_GLOB, REDIS_FILE_GLOB):
         for path in sorted(output_dir.glob(pattern)):
             try:
                 if path.stat().st_mtime < cutoff:
@@ -129,7 +137,12 @@ def backup_mysql(uri: str, output_dir: Path, exec_prefix: str = None,
     if url.password:
         env['MYSQL_PWD'] = url.password
 
-    dump = subprocess.Popen(cmd, stdout=subprocess.PIPE, env=env)
+    # stdin=DEVNULL：dump 命令不读 stdin，但子进程（尤其 docker exec -i 形态的
+    # exec-prefix）会继承并消费父进程的 stdin——脚本在管道/cron/嵌套调用上下文里
+    # 运行时，被消费的可能是调用方脚本自身的剩余字节（实测：e2e 脚本经管道执行时
+    # 在备份成功后静默终止）。显式断开 stdin 根除该隐患。
+    dump = subprocess.Popen(cmd, stdout=subprocess.PIPE, env=env,
+                            stdin=subprocess.DEVNULL)
     try:
         with gzip.open(out_path, 'wb') as fh:
             shutil.copyfileobj(dump.stdout, fh)
@@ -143,6 +156,63 @@ def backup_mysql(uri: str, output_dir: Path, exec_prefix: str = None,
         return False
     size_kb = out_path.stat().st_size / 1024
     print(f'[PASS] MySQL `{db}` → {out_path}（{size_kb:.1f} KB）')
+    return True
+
+
+def backup_postgres(uri: str, output_dir: Path, exec_prefix: str = None) -> bool:
+    """pg_dump 逻辑备份单个库 → output_dir/postgres_<db>_<ts>.sql.gz
+
+    纯 SQL + gzip（与 mysql 备份同形态：可移植、可 grep、恢复走 psql——
+    不用 custom 格式是因为它依赖 pg_restore 且不可读）。密码经 PGPASSWORD
+    环境变量传递（与 MYSQL_PWD 同策略，不出现在 argv/ps 里）。
+    """
+    from sqlalchemy.engine import make_url
+    url = make_url(uri)
+    db = url.database
+    if not db:
+        print('[FAIL] SQLALCHEMY_URI 未指定数据库名，无法备份')
+        return False
+
+    prefix_args = shlex.split(exec_prefix) if exec_prefix else []
+    if not exec_prefix and shutil.which('pg_dump') is None:
+        print('[FAIL] 找不到 pg_dump：请安装 postgresql-client，或用 --exec-prefix 在容器内执行，例如：')
+        print('       python scripts/backup.py postgres --exec-prefix "docker compose exec -T -e PGPASSWORD postgres"')
+        return False
+    # 容器内执行时 host/port 无意义（走本地 socket），不传；
+    # 用户名必须传（容器内客户端默认用户与 URI 用户不一定一致）
+    conn_args = []
+    if url.username:
+        conn_args.append(f'--username={url.username}')
+    if not exec_prefix:
+        conn_args.insert(0, f'--host={url.host}')
+        conn_args.insert(1, f'--port={url.port or 5432}')
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    out_path = output_dir / f'postgres_{db}_{_timestamp()}.sql.gz'
+    cmd = prefix_args + ['pg_dump'] + conn_args + [f'--dbname={db}']
+    env = dict(os.environ)
+    if url.password:
+        env['PGPASSWORD'] = url.password
+
+    # stdin=DEVNULL：dump 命令不读 stdin，但子进程（尤其 docker exec -i 形态的
+    # exec-prefix）会继承并消费父进程的 stdin——脚本在管道/cron/嵌套调用上下文里
+    # 运行时，被消费的可能是调用方脚本自身的剩余字节（实测：e2e 脚本经管道执行时
+    # 在备份成功后静默终止）。显式断开 stdin 根除该隐患。
+    dump = subprocess.Popen(cmd, stdout=subprocess.PIPE, env=env,
+                            stdin=subprocess.DEVNULL)
+    try:
+        with gzip.open(out_path, 'wb') as fh:
+            shutil.copyfileobj(dump.stdout, fh)
+        rc = dump.wait()
+    finally:
+        if dump.stdout:
+            dump.stdout.close()
+    if rc != 0:
+        out_path.unlink(missing_ok=True)
+        print(f'[FAIL] pg_dump 退出码 {rc}，已删除不完整文件 {out_path.name}')
+        return False
+    size_kb = out_path.stat().st_size / 1024
+    print(f'[PASS] PostgreSQL `{db}` → {out_path}（{size_kb:.1f} KB）')
     return True
 
 
@@ -257,6 +327,15 @@ def main(argv=None):
     p_mysql.add_argument('--routines', action='store_true',
                          help='同时导出存储过程/函数（需要账号有相应权限）')
 
+    p_pg = sub.add_parser('postgres', help='pg_dump 备份 PostgreSQL 库')
+    p_pg.add_argument('--postgres-uri', '--database-uri', dest='postgres_uri', default=None,
+                      help='覆盖 .env 的 SQLALCHEMY_URI（postgresql+* 方言）')
+    p_pg.add_argument('--output-dir', default=DEFAULT_OUTPUT_DIR, help=f'输出目录（默认 {DEFAULT_OUTPUT_DIR}/）')
+    p_pg.add_argument('--retain', type=int, default=DEFAULT_RETAIN_DAYS,
+                     help=f'旧备份保留天数（默认 {DEFAULT_RETAIN_DAYS}；0=不清理）')
+    p_pg.add_argument('--exec-prefix', default=None,
+                     help='在容器内执行 pg_dump 的前缀命令，如 "docker compose exec -T -e PGPASSWORD postgres"')
+
     p_redis = sub.add_parser('redis', help='逻辑备份 REDIS_URL 的键值数据（含 TTL）')
     p_redis.add_argument('--redis-url', default=None, help='覆盖 .env 的 REDIS_URL')
     p_redis.add_argument('--output-dir', default=DEFAULT_OUTPUT_DIR, help=f'输出目录（默认 {DEFAULT_OUTPUT_DIR}/）')
@@ -265,8 +344,9 @@ def main(argv=None):
     p_redis.add_argument('--all-dbs', action='store_true',
                          help='备份全部 16 个 db（默认只备 REDIS_URL 里的 db）')
 
-    p_all = sub.add_parser('all', help='mysql + redis 都备份')
-    p_all.add_argument('--mysql-uri', default=None)
+    p_all = sub.add_parser('all', help='数据库（按 URI 方言自动选 mysql/postgres）+ redis')
+    p_all.add_argument('--mysql-uri', '--database-uri', dest='mysql_uri', default=None,
+                       help='覆盖 .env 的 SQLALCHEMY_URI（方言自动分发）')
     p_all.add_argument('--redis-url', default=None)
     p_all.add_argument('--output-dir', default=DEFAULT_OUTPUT_DIR)
     p_all.add_argument('--retain', type=int, default=DEFAULT_RETAIN_DAYS)
@@ -283,10 +363,30 @@ def main(argv=None):
         if not uri:
             print('[FAIL] 未配置 SQLALCHEMY_URI（.env 或 --mysql-uri），跳过 MySQL 备份')
             results.append(False)
+        elif args.command == 'mysql' and uri.lower().startswith('postgres'):
+            # 方言守卫：拿错引擎的报错要可操作，而不是让 mysqldump 吐一堆协议错误
+            print(f'[FAIL] {uri.split("://", 1)[0]} 不是 MySQL URI——postgres 方言请用 '
+                  f'"backup.py postgres"（all 子命令会自动分发）')
+            results.append(False)
+        elif uri.lower().startswith('postgres'):
+            results.append(backup_postgres(uri, output_dir,
+                                           exec_prefix=args.exec_prefix))
         else:
             results.append(backup_mysql(uri, output_dir,
                                         exec_prefix=args.exec_prefix,
                                         with_routines=args.routines))
+    if args.command == 'postgres':
+        uri = args.postgres_uri or config.sqlalchemy_uri
+        if not uri:
+            print('[FAIL] 未配置 SQLALCHEMY_URI（.env 或 --postgres-uri），无法备份')
+            results.append(False)
+        elif not uri.lower().startswith('postgres'):
+            print(f'[FAIL] {uri.split("://", 1)[0]} 不是 PostgreSQL URI——postgres 子命令'
+                  f'只接受 postgresql+* 方言（mysql 请用 "backup.py mysql"）')
+            results.append(False)
+        else:
+            results.append(backup_postgres(uri, output_dir,
+                                           exec_prefix=args.exec_prefix))
     if args.command in ('redis', 'all'):
         redis_url = args.redis_url or config.redis_url
         if not redis_url:

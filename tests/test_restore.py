@@ -129,6 +129,107 @@ def test_restore_mysql_rewrite_db(restore_mod, fake_mysql_run, tmp_path):
     assert 'xappdb_keep' in sql          # 单词边界保护：xappdb 不被误伤
 
 
+# ---------------------------------------------------------------- PostgreSQL 恢复
+
+def _make_pg_dump_gz(tmp_path, content=b'CREATE TABLE t(id int);\n'):
+    path = tmp_path / 'postgres_appdb_20260101-000000.sql.gz'
+    with gzip.open(path, 'wb') as fh:
+        fh.write(content)
+    return path
+
+
+@pytest.fixture
+def fake_psql_run(monkeypatch):
+    """拦截 subprocess.run：记录 cmd/input/env，返回可控的 result（同 mysql 替身）"""
+    calls = []
+    holder = {'result': _FakeRunResult()}
+
+    def fake_run(cmd, input=None, env=None, **kw):
+        calls.append({'cmd': cmd, 'input': input, 'env': env})
+        return holder['result']
+
+    monkeypatch.setattr('subprocess.run', fake_run)
+    monkeypatch.setattr('shutil.which', lambda name: '/usr/bin/psql')
+    return calls, holder
+
+
+def test_restore_postgres_pipes_decompressed_sql(restore_mod, fake_psql_run, tmp_path):
+    calls, _ = fake_psql_run
+    dump = _make_pg_dump_gz(tmp_path)
+    uri = 'postgresql+psycopg://app:secretpw@127.0.0.1:5432/appdb'
+
+    assert restore_mod.restore_postgres(dump, uri, yes=True) is True
+
+    call = calls[-1]
+    assert call['cmd'][0] == 'psql'
+    assert '--host=127.0.0.1' in call['cmd']
+    assert '--port=5432' in call['cmd']
+    assert '--username=app' in call['cmd']
+    assert '--dbname=appdb' in call['cmd']
+    # 密码经 PGPASSWORD 环境传递，不出现在命令行（ps 可见）
+    assert 'secretpw' not in ' '.join(call['cmd'])
+    assert call['env'].get('PGPASSWORD') == 'secretpw'
+    assert call['input'] == b'CREATE TABLE t(id int);\n'   # gzip 解压后原样灌入
+
+
+def test_restore_postgres_failure_reports_stderr(restore_mod, fake_psql_run, tmp_path):
+    calls, holder = fake_psql_run
+    holder['result'] = _FakeRunResult(returncode=3, stderr=b'psql:ERROR: permission denied')
+    dump = _make_pg_dump_gz(tmp_path)
+
+    assert restore_mod.restore_postgres(
+        dump, 'postgresql+psycopg://u:p@h:5432/db', yes=True) is False
+
+
+def test_restore_postgres_missing_file(restore_mod, tmp_path):
+    assert restore_mod.restore_postgres(
+        tmp_path / 'nope.sql.gz', 'postgresql+psycopg://u:p@h:5432/db', yes=True) is False
+
+
+def test_restore_postgres_no_yes_noninteractive_refuses(restore_mod, fake_psql_run, tmp_path,
+                                                         monkeypatch):
+    calls, _ = fake_psql_run
+    dump = _make_pg_dump_gz(tmp_path)
+    monkeypatch.setattr('sys.stdin.isatty', lambda: False)
+
+    assert restore_mod.restore_postgres(
+        dump, 'postgresql+psycopg://u:p@h:5432/db', yes=False) is False
+    assert calls == []          # 拒绝时绝不能碰客户端
+
+
+def test_restore_postgres_exec_prefix_omits_host(restore_mod, fake_psql_run, tmp_path):
+    calls, _ = fake_psql_run
+    dump = _make_pg_dump_gz(tmp_path)
+
+    assert restore_mod.restore_postgres(
+        dump, 'postgresql+psycopg://app:pw@postgres:5432/appdb',
+        exec_prefix='docker compose exec -T -e PGPASSWORD postgres', yes=True) is True
+
+    cmd = calls[-1]['cmd']
+    assert cmd[:6] == ['docker', 'compose', 'exec', '-T', '-e', 'PGPASSWORD']
+    assert 'psql' in cmd
+    assert '--username=app' in cmd
+    assert not any(a.startswith('--host') for a in cmd)   # 容器内走 socket
+
+
+def test_restore_postgres_main_rejects_mysql_uri(restore_mod, tmp_path, capsys):
+    """方言守卫：postgres 子命令拿 mysql URI → 可操作的报错"""
+    dump = _make_pg_dump_gz(tmp_path)
+    rc = restore_mod.main(['postgres', str(dump),
+                           '--target-uri', 'mysql+pymysql://u:p@h:3306/db', '--yes'])
+    assert rc == 1
+    assert 'restore.py mysql' in capsys.readouterr().out
+
+
+def test_restore_mysql_main_rejects_postgres_uri(restore_mod, tmp_path, capsys):
+    """反向守卫：mysql 子命令拿 postgres URI → 可操作的报错"""
+    dump = _make_pg_dump_gz(tmp_path)
+    rc = restore_mod.main(['mysql', str(dump),
+                           '--target-uri', 'postgresql+psycopg://u:p@h:5432/db', '--yes'])
+    assert rc == 1
+    assert 'restore.py postgres' in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------- Redis 恢复
 
 class _FakeRedisClient:
