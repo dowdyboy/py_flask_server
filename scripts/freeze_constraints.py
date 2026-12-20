@@ -14,6 +14,11 @@
 
 只会收录 requirements.txt 中直接依赖及其传递依赖的闭包，不会把环境里其它包写进去。
 
+闭包按**支持矩阵的并集**计算：依赖标记同时对当前环境与最低支持 Python（3.10）
+求值，任一环境需要即收录——否则在 3.11+ 环境生成时会丢掉只有 3.10 才需要的
+backport（redis 的 async-timeout、alembic 的 tomli），3.10 的 CI 矩阵随即红。
+当前环境未安装但现有锁文件已有 pin 的成员（即这类 backport）保留原 pin。
+
 闭包里有包未安装时**拒绝生成**（退出码 1）：残缺的约束比没有约束更危险——
 它让人以为"已经锁定"，实际缺的包在 CI/生产装的是未锁定版本。
 （历史教训：0.9.2 加 cryptography 时 lock 被手工编辑，漏了它的传递依赖
@@ -26,6 +31,8 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# CI 测试矩阵的最低 Python 版本：backport 依赖按此版本评估（并集闭包的另一半）
+OLDEST_SUPPORTED_PYTHON = '3.10'
 HEADER = """\
 # 运行时依赖锁定（constraints）：只锁定版本，不改变依赖关系
 # 生成方式：python scripts/freeze_constraints.py（需先 pip install -r requirements.txt）
@@ -53,6 +60,10 @@ def _direct_requirements():
 def _runtime_closure(direct_specs):
     """计算依赖闭包（只保留当前平台上真正生效的依赖）
 
+    依赖标记同时对**当前环境**与**最低支持 Python 环境**求值（并集）——
+    保证生成的锁文件覆盖整个支持矩阵（如 <3.11 才需要的 async-timeout/tomli
+    不会因为在 3.11+ 环境运行本脚本而丢失）。
+
     返回 {规范化包名: 展示用包名}：包名大小写在不同依赖声明里可能不一致
     （`Flask` / `flask`、`MarkupSafe` / `markupsafe`），需按 PEP 503 规范化去重，
     否则会生成两行重复的约束。
@@ -61,6 +72,32 @@ def _runtime_closure(direct_specs):
 
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
+
+    # 两个评估环境：当前 + 最低支持版本（仅覆盖 Python 版本相关键，平台键沿用
+    # 当前环境——freeze 通常在 Linux/CI 跑，平台差异由 colorama 先例与"跨平台
+    # 一并锁定"的头部注释覆盖）。环境字典手工构建（PEP 508 标准 marker 键集，
+    # 只用 stdlib）：packaging 的 DefaultContext 并非所有版本都导出，不可依赖
+    import platform
+    import sys as _sys
+
+    current_env = {
+        'python_version': f'{_sys.version_info.major}.{_sys.version_info.minor}',
+        'python_full_version': platform.python_version(),
+        'os_name': os.name,
+        'sys_platform': _sys.platform,
+        'platform_machine': platform.machine(),
+        'platform_system': platform.system(),
+        'platform_release': platform.release(),
+        'platform_version': platform.version(),
+        'platform_python_implementation': platform.python_implementation(),
+        'implementation_name': platform.python_implementation().lower(),
+        'implementation_version': platform.python_version(),
+        'extra': '',
+    }
+    oldest_env = dict(current_env)
+    oldest_env['python_version'] = OLDEST_SUPPORTED_PYTHON
+    oldest_env['python_full_version'] = f'{OLDEST_SUPPORTED_PYTHON}.13'
+    marker_envs = (current_env, oldest_env)
 
     names = {}          # canonical -> 展示名
 
@@ -90,12 +127,35 @@ def _runtime_closure(direct_specs):
                 req = Requirement(raw)
             except Exception:      # 非法/带环境标记的需求串，跳过
                 continue
-            if req.marker is not None and not req.marker.evaluate():
-                continue           # 当前平台/版本不适用
+            if req.marker is not None:
+                # 并集评估：任一环境（当前 / 最低支持版本）需要即收录。
+                # 注意不能先按当前环境短路——否则 3.11+ 环境里 <3.11 才需要的
+                # backport（async-timeout/tomli）会被丢掉，3.10 CI 矩阵随即红
+                if not any(req.marker.evaluate(env) for env in marker_envs):
+                    continue       # 两个环境都不适用
             dep_key = _add(req.name)
             if dep_key not in processed:
                 pending.append(dep_key)
     return names
+
+
+def _existing_pins(path):
+    """读取现有 constraints.txt → {规范化包名: 'Name==version'}。
+
+    用于保留"当前环境未安装、但锁文件已有 pin"的版本条件 backport
+    （在 3.11+ 环境重新生成时 async-timeout/tomli 不会丢）。
+    """
+    from packaging.utils import canonicalize_name
+
+    pins = {}
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#') and '==' in line:
+                    name, ver = line.split('==', 1)
+                    pins[canonicalize_name(name)] = f'{name}=={ver.strip()}'
+    return pins
 
 
 def main():
@@ -105,6 +165,9 @@ def main():
 
     direct = _direct_requirements()
     names = _runtime_closure(direct)
+    # 保留 pin 的来源是**规范锁文件**（不是 --output——输出到别处时也要能保留
+    # 现有锁文件里的 backport pin）
+    existing = _existing_pins(os.path.join(PROJECT_ROOT, 'constraints.txt'))
 
     lines = []
     missing = []
@@ -113,8 +176,15 @@ def main():
         try:
             lines.append(f'{display}=={version(display)}')
         except PackageNotFoundError:
-            missing.append(display)
-            print(f'[WARN] 未安装，未锁定：{display}', file=sys.stderr)
+            pin = existing.get(key)
+            if pin:
+                # 版本条件 backport（当前环境不需要、锁文件已有 pin）：保留原 pin
+                lines.append(pin)
+                print(f'[note] 保留现有 pin（当前环境未安装）：{pin}',
+                      file=sys.stderr)
+            else:
+                missing.append(display)
+                print(f'[WARN] 未安装，未锁定：{display}', file=sys.stderr)
 
     # 一个包都没解析到 => 当前环境显然没装运行时依赖。此时**绝不能**覆盖已有锁文件：
     # 修复前无条件 open(..., 'w') 会把 constraints.txt 清成只剩 header 且退出码为 0，

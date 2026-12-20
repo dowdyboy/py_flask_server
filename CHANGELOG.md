@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+### 修复（Python 3.10 CI 矩阵红）
+
+- **constraints.txt 补齐版本条件 backport 锁定**：CI 测试矩阵含 Python 3.10，
+  该版本下运行时闭包多出 redis 的 async-timeout（`python_full_version < "3.11.3"`）
+  与 alembic 的 tomli（`python_version < "3.11"`）——而锁文件在 3.11+ 环境生成，
+  未包含两者，`test_freeze_constraints` 在 3.10 job 必红（run 43 起持续失败，
+  其余 14 个 job 全绿）。现补 `async-timeout==5.0.1` / `tomli==2.5.0`
+  （与 colorama 的"平台相关传递依赖一并锁定"同一原则：3.11+ 安装时环境标记
+  不生效、不会安装，对安装结果无影响）
+- **freeze_constraints.py 按支持矩阵并集生成**：依赖标记同时对当前环境与最低
+  支持 Python（3.10）求值（任一环境需要即收录）；当前环境未安装但现有锁文件
+  已有 pin 的成员保留原 pin——3.11+ 环境重新生成不再丢 backport。环境字典
+  手工构建（PEP 508 标准 marker 键集，只用 stdlib；不依赖 packaging 的
+  DefaultContext——并非所有版本都导出）。验证：3.10/3.12 双版本全量测试通过；
+  freeze 在 3.12 重新生成 32 包（30 + 2 backport 保留），幂等
+
 ### 新增（第二批：API Key 认证 + MQTT 认证对接 / TLS / DoS 防护）
 
 - **API Key 认证系统**（`API_KEYS_ENABLED`，默认关闭；机器对机器凭据，与用户

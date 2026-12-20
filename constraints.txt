@@ -6,6 +6,11 @@
 #     其它平台安装时不会被用到，对安装结果无影响。
 alembic==1.18.5
 apispec==6.10.0
+# Python <3.11 的向后移植依赖（CI 3.10 矩阵需要；3.11+ 安装时环境标记不生效、不会安装，
+# 对安装结果无影响——与上方 colorama 的"平台相关传递依赖一并锁定"同一原则）：
+#   async-timeout ← redis（python_full_version < "3.11.3"）
+#   tomli         ← alembic（python_version < "3.11"）
+async-timeout==5.0.1
 blinker==1.9.0
 cffi==2.1.1
 click==8.3.1
@@ -30,6 +35,7 @@ PyMySQL==1.1.2
 python-dotenv==1.2.2
 redis==5.3.1
 SQLAlchemy==2.0.46
+tomli==2.5.0
 typing-extensions==4.15.0
 waitress==3.0.2
 webargs==8.7.1
