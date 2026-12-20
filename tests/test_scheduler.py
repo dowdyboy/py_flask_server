@@ -142,6 +142,51 @@ class TestCronSchedule:
 
 
 # ---------------------------------------------------------------------------
+# cron 时区（tz 参数）
+# ---------------------------------------------------------------------------
+
+class TestCronTimezone:
+    """tz 指定 IANA 时区时按该时区墙钟求值，与服务器时区无关"""
+
+    def test_next_after_uses_target_timezone(self):
+        from zoneinfo import ZoneInfo
+        c = CronSchedule('0 9 * * *', tz='Asia/Shanghai')
+        sh = ZoneInfo('Asia/Shanghai')
+        # 锚点：2026-12-20 09:00 上海墙钟（恰为触发分钟；next_after 须严格晚于）
+        anchor = datetime(2026, 12, 20, 9, 0, tzinfo=sh).timestamp()
+        # 下次触发：次日同一上海墙钟时刻 = 2026-12-21 09:00+08:00
+        expected = datetime(2026, 12, 21, 9, 0, tzinfo=sh).timestamp()
+        assert c.next_after(anchor) == expected
+
+    def test_same_cron_different_tz_different_moment(self):
+        from zoneinfo import ZoneInfo
+        c_sh = CronSchedule('0 9 * * *', tz='Asia/Shanghai')
+        c_utc = CronSchedule('0 9 * * *', tz='UTC')
+        anchor = datetime(2026, 12, 20, 0, 0, tzinfo=ZoneInfo('UTC')).timestamp()
+        # 同一表达式不同时区 → 绝对触发时刻相差 8 小时
+        assert c_sh.next_after(anchor) != c_utc.next_after(anchor)
+        assert c_sh.next_after(anchor) \
+            == datetime(2026, 12, 20, 9, 0, tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
+        assert c_utc.next_after(anchor) \
+            == datetime(2026, 12, 20, 9, 0, tzinfo=ZoneInfo('UTC')).timestamp()
+
+    def test_invalid_timezone_rejected_at_construction(self):
+        with pytest.raises(ValueError, match='invalid timezone'):
+            CronSchedule('0 3 * * *', tz='Not/AZone')
+
+    def test_no_tz_keeps_local_behavior(self):
+        # 回归：不指定 tz 保持旧行为（服务器本地时区、naive 求值）
+        c = CronSchedule('0 3 * * *')
+        assert datetime.fromtimestamp(c.next_after(_ts(2026, 12, 19, 10, 0))) \
+            == datetime(2026, 12, 20, 3, 0)
+        assert c._tz is None
+
+    def test_describe_includes_tz(self):
+        assert CronSchedule('0 3 * * *', tz='Asia/Shanghai').describe() \
+            == 'cron "0 3 * * *" [Asia/Shanghai]'
+
+
+# ---------------------------------------------------------------------------
 # @scheduled 装饰器
 # ---------------------------------------------------------------------------
 
@@ -189,6 +234,25 @@ class TestScheduledDecorator:
             scheduled('x', every=0)
         with pytest.raises(ValueError):
             scheduled('x', every=-5)
+
+    def test_tz_with_every_rejected(self):
+        # interval 计划相对启动时刻计时，与时区无关——tz 只适用于 cron
+        with pytest.raises(ValueError, match='tz only applies to cron'):
+            scheduled('x', every=60, tz='Asia/Shanghai')
+
+    def test_invalid_tz_fail_fast_at_decoration(self):
+        with pytest.raises(ValueError, match='invalid timezone'):
+            scheduled('bad_tz', cron='0 3 * * *', tz='Nope/Nope')
+
+    def test_tz_registered_on_schedule(self):
+        @scheduled('tz_job', cron='0 3 * * *', tz='Asia/Shanghai')
+        def tz_job():
+            pass
+
+        sched = schedule_registry.get('tz_job').schedule
+        assert isinstance(sched, CronSchedule)
+        assert sched.describe() == 'cron "0 3 * * *" [Asia/Shanghai]'
+        assert registry.get('tz_job') is not None
 
     def test_max_retries_passed_to_task_registry(self):
         @scheduled('retried_job', every=60, max_retries=7)

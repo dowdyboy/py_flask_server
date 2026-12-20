@@ -5,6 +5,27 @@
 
 ## [Unreleased]
 
+### 新增（功能增强第一批：HEALTHCHECK / scaffold --modules / 预签名 PUT / 调度器时区）
+
+- **Dockerfile HEALTHCHECK**：镜像内置健康检查（`python:3.12-slim` 无 curl，用标准库
+  urllib 探测 `healthz`；端口跟随 `SERVER_PORT`）。刻意用 liveness 语义（healthz）
+  而非 readyz——依赖故障属"就绪"语义，不应触发容器重启循环
+- **scaffold.py `--modules`**：生成新项目时按白名单裁剪模块开关（写入生成的
+  `.env.example`：选中→true，未选→false，含默认开启项）。14 个模块名 + 预设
+  `all`/`api`；rbac 自动补 auth（启动期依赖）；mqtt/socketio 给出可选依赖提示；
+  非法模块名校验先于复制（不留半成品）。纯函数 `parse_module_selection` /
+  `apply_module_selection` 可单测
+- **对象存储预签名 PUT**：`object_storage.presigned_put_url(key, expires,
+  content_type)`（仅 S3 后端；local 抛 StorageError）。`content_type` 参与 SigV4
+  签名——上传方必须携带相同 Content-Type 头（文档明示），补齐"前端直传"闭环
+- **调度器时区支持**：`@scheduled(..., tz='Asia/Shanghai')`（IANA 名，zoneinfo）——
+  cron 按指定时区墙钟求值，与服务器时区无关；未知时区声明处 fail-fast；tz 用于
+  interval 计划报错（相对启动时刻计时与时区无关）；describe 输出带 `[时区]`。
+  实现中修复了跳跃推进的 aware/naive 混用（datetime 重构未携带 tzinfo 的 TypeError）
+- 测试：test_scheduler.py +8 例（时区求值/未知时区/旧行为回归/describe/装饰器联动）、
+  test_object_storage.py +4 例（PUT URL 形态/假 S3 真实 PUT 往返/local 不支持/门面委托）、
+  test_scaffold.py +9 例（解析/白名单语义/缺失键跳过/CLI 端到端/校验先于复制）
+
 ### 新增（模块裁剪开关）
 
 - **按配置开关裁剪功能模块**：脚手架功能面可按实际项目组合，全部经 `.env` 开关控制

@@ -3,10 +3,14 @@
 import os
 import sys
 
+import pytest
+
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(PROJECT_ROOT, 'scripts'))
 
-from scaffold import copy_template   # noqa: E402
+from scaffold import (  # noqa: E402
+    MODULE_SWITCHES, apply_module_selection, copy_template, parse_module_selection,
+)
 
 
 def test_copy_template_excludes_git_and_caches(tmp_path):
@@ -120,3 +124,85 @@ def test_main_rejects_non_empty_target(tmp_path):
     code = _run_main([str(target)], PROJECT_ROOT)
     assert code == 1
     assert (target / 'keep.txt').read_text(encoding='utf-8') == 'do not overwrite'
+
+
+# ---------------------------------------------------------------------------
+# --modules 模块裁剪
+# ---------------------------------------------------------------------------
+
+def test_parse_module_selection_preset_all():
+    assert set(parse_module_selection('all')) == set(MODULE_SWITCHES)
+
+
+def test_parse_module_selection_preset_api():
+    assert set(parse_module_selection('api')) == {'audit', 'metrics', 'ratelimit'}
+
+
+def test_parse_module_selection_dedupe_and_order():
+    # 去重 + 确定性排序（与输入顺序无关）
+    assert parse_module_selection('mqtt, auth ,auth') == ['auth', 'mqtt']
+
+
+def test_parse_module_selection_rbac_implies_auth():
+    # RBAC_ENABLED 依赖 AUTH_ENABLED（启动期校验）：自动补上且排在前
+    assert parse_module_selection('rbac') == ['auth', 'rbac']
+
+
+def test_parse_module_selection_rejects_unknown_and_empty():
+    with pytest.raises(ValueError, match='未知模块'):
+        parse_module_selection('nope')
+    with pytest.raises(ValueError, match='不能为空'):
+        parse_module_selection('  , ')
+
+
+def test_apply_module_selection_whitelist_semantics(tmp_path):
+    """白名单语义：选中→true；未选→false（含模板中默认开启的项）；无关行不动"""
+    env = tmp_path / '.env.example'
+    env.write_text(
+        '# 注释行\n'
+        'AUTH_ENABLED=false\n'
+        'RBAC_ENABLED=false\n'
+        'AUDIT_ENABLED=true\n'      # 默认开启 → 未选中时必须置 false
+        'WEBAUI_ENABLED=true\n'     # 同上
+        'MQTT_ENABLED=false\n'
+        'UNKNOWN_KEY=keep\n',
+        encoding='utf-8')
+    changes = apply_module_selection(str(env), ['auth', 'mqtt'])
+    content = env.read_text(encoding='utf-8')
+    assert 'AUTH_ENABLED=true' in content
+    assert 'MQTT_ENABLED=true' in content
+    assert 'AUDIT_ENABLED=false' in content
+    assert 'WEBAUI_ENABLED=false' in content
+    assert 'RBAC_ENABLED=false' in content
+    assert 'UNKNOWN_KEY=keep' in content
+    assert '# 注释行' in content
+    assert ('AUTH_ENABLED', 'true') in changes
+
+
+def test_apply_module_selection_missing_key_skipped(tmp_path):
+    """模板缺少某开关行时跳过（不新增行，结构由模板维护）"""
+    env = tmp_path / '.env.example'
+    env.write_text('AUTH_ENABLED=false\n', encoding='utf-8')
+    changes = apply_module_selection(str(env), ['auth'])
+    assert changes == [('AUTH_ENABLED', 'true')]
+
+
+def test_main_with_modules_end_to_end(tmp_path):
+    """CLI 端到端：--modules 生成后 .env.example 已按白名单裁剪"""
+    target = str(tmp_path / 'mod_proj')
+    code = _run_main([target, '--modules', 'auth,mqtt'], PROJECT_ROOT)
+    assert code is None
+    with open(os.path.join(target, '.env.example'), encoding='utf-8') as f:
+        content = f.read()
+    assert 'AUTH_ENABLED=true' in content
+    assert 'MQTT_ENABLED=true' in content
+    assert 'WEBAUI_ENABLED=false' in content   # 未选 → 关
+    assert 'TCP_ENABLED=false' in content
+
+
+def test_main_rejects_unknown_module_before_copy(tmp_path):
+    """模块名校验先于复制：非法名单退出码 1 且不留半成品目录"""
+    target = str(tmp_path / 'bad_proj')
+    code = _run_main([target, '--modules', 'nope'], PROJECT_ROOT)
+    assert code == 1
+    assert not os.path.exists(target)

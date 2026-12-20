@@ -32,12 +32,19 @@ def daily_report():
 @scheduled('cache_warmup', every=300)            # 每 5 分钟
 def cache_warmup():
     ...
+
+# 跨时区部署：cron 按指定 IANA 时区求值（与服务器时区无关）
+@scheduled('us_report', cron='0 9 * * *', tz='America/New_York')
+def us_report():
+    ...
 ```
 
 约定：
 
 - `cron` 与 `every`（秒）**二选一**，声明处即校验（非法 cron / `every <= 0` 直接报错，
   不会静默等到运行期）
+- `tz`（IANA 时区名，如 `'Asia/Shanghai'`）**仅对 cron 有效**：指定后按该时区墙钟
+  求值；未知时区在声明处 fail-fast。interval 计划相对启动时刻计时，传 `tz` 会报错
 - `@scheduled` 与 `@task` 共用同一套自动发现：文件放在 `flask_server/task/` 下即可，
   worker 与调度器启动时都会导入
 - 函数同时注册进**任务注册表**：queue 模式下 worker 按名字解析执行
@@ -91,7 +98,9 @@ SCHEDULER_EMBEDDED=true python server.py
 
 ## 3. cron 表达式参考
 
-五段：**分 时 日 月 周**，按**服务器本地时区**求值（与 crontab 一致）。
+五段：**分 时 日 月 周**，缺省按**服务器本地时区**求值（与 crontab 一致）；
+`@scheduled(..., tz='Asia/Shanghai')` 指定 IANA 时区后按该时区的墙钟时间求值
+（DST 由 zoneinfo 规则处理：春季跳过的时刻不触发，秋季重复的时刻取第一次出现）。
 
 | 语法 | 含义 | 示例 |
 |---|---|---|
@@ -114,7 +123,7 @@ SCHEDULER_EMBEDDED=true python server.py
   （`0 0 13 * 5` = 每月 13 号**或**每周五 00:00）；其中一段为 `*` 时另一段必须命中
 - **不可满足的表达式**（如 `0 0 30 2 *`，2 月 30 日）在**声明处直接报错**，
   不会静默等到运行期发现永不触发
-- 不支持秒级粒度与月份/星期英文缩写；更复杂的调度需求（时区库、一次性任务、
+- 不支持秒级粒度与月份/星期英文缩写；更复杂的调度需求（一次性任务、
   作业存储等）可自行集成 APScheduler（参考 [examples/scheduler_demo.py](../examples/scheduler_demo.py)）
 
 ---

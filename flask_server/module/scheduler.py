@@ -30,7 +30,8 @@
 
 语义与保证：
 
-    - cron 按服务器**本地时区**求值（与 crontab 一致）；interval 从调度器启动起计时，
+    - cron 默认按服务器**本地时区**求值（与 crontab 一致），可用 tz 参数指定
+      IANA 时区（如 'Asia/Shanghai'，跨国部署/多边缘节点场景）；interval 从调度器启动起计时，
       首次触发在 start + every
     - 每个触发窗口至多触发一次：多调度器实例部署且配置 REDIS_URL 时，用 Redis
       SET NX 锁（键含触发时刻）保证同一触发只被一个实例处理
@@ -50,6 +51,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Union
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..config import config
 from ..util import Logger
@@ -134,7 +136,11 @@ def _parse_cron_field(spec: str, lo: int, hi: int, field_name: str) -> frozenset
 
 
 class CronSchedule:
-    """五段 cron 表达式（分 时 日 月 周），按服务器本地时区求值。
+    """五段 cron 表达式（分 时 日 月 周）。
+
+    缺省按服务器本地时区求值；``tz`` 指定 IANA 时区名（如 'Asia/Shanghai'）时
+    按该时区的墙钟时间求值，与服务器时区无关（DST 由 zoneinfo 规则处理：
+    春季跳过的时刻不触发，秋季重复的时刻取第一次出现）。
 
     日（day-of-month）与周（day-of-week）同时被限制时遵循 crontab 的经典
     **OR 语义**：命中任一即触发；其中一段为 ``*`` 时另一段必须命中。
@@ -143,7 +149,7 @@ class CronSchedule:
     ——注册期 fail-fast，而不是静默等到运行期发现永不触发。
     """
 
-    def __init__(self, spec: str):
+    def __init__(self, spec: str, tz: Optional[str] = None):
         self.spec = spec.strip()
         normalized = _CRON_ALIASES.get(self.spec.lower(), self.spec)
         fields = normalized.split()
@@ -152,6 +158,14 @@ class CronSchedule:
                 f'invalid cron expression {spec!r}: expected 5 fields '
                 f'(minute hour day month day-of-week), or one of aliases '
                 f'{", ".join(sorted(_CRON_ALIASES))}')
+        # 时区校验 fail-fast：未知时区在构造期报错，而不是等到首次触发才失败
+        if tz:
+            try:
+                self._tz: Optional[ZoneInfo] = ZoneInfo(tz)
+            except (ZoneInfoNotFoundError, ValueError) as e:
+                raise ValueError(f'invalid timezone {tz!r}: {e}') from e
+        else:
+            self._tz = None
         self.minutes = _parse_cron_field(fields[0], 0, 59, 'minute')
         self.hours = _parse_cron_field(fields[1], 0, 23, 'hour')
         self.days = _parse_cron_field(fields[2], 1, 31, 'day')
@@ -183,22 +197,30 @@ class CronSchedule:
 
         跳跃式推进（月→日→时→分逐级跳过不匹配段），不做逐分钟暴力扫描；
         搜索上限内无匹配返回 None（表达式不可满足）。
+
+        tz 为空时按服务器本地时区（naive，旧行为）；指定时按该时区墙钟推进，
+        最终 ``dt.timestamp()`` 转回 unix 时间戳。
         """
-        dt = datetime.fromtimestamp(after_ts).replace(second=0, microsecond=0) + timedelta(minutes=1)
+        dt = (datetime.fromtimestamp(after_ts, tz=self._tz)
+              .replace(second=0, microsecond=0) + timedelta(minutes=1))
         horizon = dt + timedelta(days=_UNSATISFIABLE_HORIZON_DAYS)
+        # 跳跃推进中所有 datetime(...) 重构都必须携带 dt.tzinfo：tz 模式下 dt 是
+        # aware 的，丢掉 tzinfo 会与 aware 的 horizon 比较抛 TypeError
+        # （tz 为 None 时 tzinfo=None，与旧 naive 行为完全一致）
         while dt <= horizon:
             if dt.month not in self.months:
                 # 跳到下个月 1 日 00:00
-                dt = datetime(dt.year + (1 if dt.month == 12 else 0), dt.month % 12 + 1, 1)
+                dt = datetime(dt.year + (1 if dt.month == 12 else 0),
+                              dt.month % 12 + 1, 1, tzinfo=dt.tzinfo)
                 continue
             if not self._day_ok(dt):
-                dt = datetime(dt.year, dt.month, dt.day) + timedelta(days=1)
+                dt = datetime(dt.year, dt.month, dt.day, tzinfo=dt.tzinfo) + timedelta(days=1)
                 continue
             if dt.hour not in self.hours:
                 if dt.hour < 23:
                     dt = dt.replace(minute=0) + timedelta(hours=1)
                 else:
-                    dt = datetime(dt.year, dt.month, dt.day) + timedelta(days=1)
+                    dt = datetime(dt.year, dt.month, dt.day, tzinfo=dt.tzinfo) + timedelta(days=1)
                 continue
             if dt.minute not in self.minutes:
                 if dt.minute < 59:
@@ -210,7 +232,8 @@ class CronSchedule:
         return None
 
     def describe(self) -> str:
-        return f'cron "{self.spec}"'
+        base = f'cron "{self.spec}"'
+        return f'{base} [{self._tz}]' if self._tz is not None else base
 
 
 class IntervalSchedule:
@@ -276,7 +299,8 @@ schedule_registry = ScheduleRegistry()
 
 
 def scheduled(name: Optional[str] = None, *, cron: Optional[str] = None,
-              every: Optional[float] = None, max_retries: Optional[int] = None):
+              every: Optional[float] = None, tz: Optional[str] = None,
+              max_retries: Optional[int] = None):
     """定时任务装饰器：同时注册触发计划与任务 handler。
 
     cron / every 必须二选一。函数会同时注册进**任务注册表**：queue 模式下
@@ -285,13 +309,15 @@ def scheduled(name: Optional[str] = None, *, cron: Optional[str] = None,
 
     Args:
         name: 任务名（默认 `模块.函数名`，与 @task 约定一致）
-        cron: 五段 cron 表达式（本地时区），如 '0 3 * * *'
+        cron: 五段 cron 表达式（缺省按服务器本地时区），如 '0 3 * * *'
         every: 固定间隔（秒）
+        tz: IANA 时区名（如 'Asia/Shanghai'），仅对 cron 计划有效；未知时区
+            注册期 fail-fast。interval 计划相对启动时刻计时，与时区无关
         max_retries: queue 模式下的最大重试次数（默认取 TASK_MAX_RETRIES）
 
     Raises:
         ValueError: 参数错误（cron/every 缺失或同时给出、cron 非法或不可满足、
-            every <= 0）——注册期 fail-fast
+            every <= 0、tz 用于 interval 计划、tz 未知）——注册期 fail-fast
     """
     # 在 scheduled() 调用时就解析并校验计划（fail-fast）：非法 cron / every <= 0
     # 在声明处立刻报错，而不是等到装饰函数或调度器启动时。
@@ -299,10 +325,14 @@ def scheduled(name: Optional[str] = None, *, cron: Optional[str] = None,
     if cron is not None:
         if every is not None:
             raise ValueError('@scheduled accepts only one of cron or every')
-        sched: AnySchedule = CronSchedule(cron)
+        sched: AnySchedule = CronSchedule(cron, tz=tz)
     else:
         if every is None:
             raise ValueError('@scheduled requires exactly one of cron or every')
+        if tz is not None:
+            raise ValueError('@scheduled tz only applies to cron schedules '
+                             '(interval schedules are relative to start time, '
+                             'independent of timezone)')
         sched = IntervalSchedule(every)
 
     def decorator(func):

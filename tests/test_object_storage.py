@@ -80,6 +80,11 @@ def test_local_presigned_unsupported(local_storage):
         local_storage.presigned_url('x')
 
 
+def test_local_presigned_put_unsupported(local_storage):
+    with pytest.raises(StorageError, match='不支持'):
+        local_storage.presigned_put_url('x')
+
+
 # ------------------------- 门面（配置解析与缓存） -------------------------
 
 
@@ -281,6 +286,30 @@ def test_s3_presigned_url(s3_env):
     assert 'dir/a.txt' in url
 
 
+def test_s3_presigned_put_url_structure(s3_env):
+    """预签名 PUT URL 产物形态：SigV4 参数 + path-style 路径（签名正确性由 boto3 保证）"""
+    backend = _s3_backend(s3_env)
+    url = backend.presigned_put_url('uploads/a.bin', expires=600,
+                                    content_type='application/octet-stream')
+    assert 'X-Amz-Signature' in url
+    assert 'X-Amz-Expires=600' in url
+    assert 'X-Amz-Algorithm=AWS4-HMAC-SHA256' in url
+    assert unquote(urlparse(url).path) == '/test-bucket/uploads/a.bin'
+
+
+def test_s3_presigned_put_roundtrip(s3_env):
+    """预签名 PUT URL 实际可用：直接对假 S3 服务发 PUT，对象落库并可读回"""
+    import urllib.request
+
+    backend = _s3_backend(s3_env)
+    url = backend.presigned_put_url('uploads/rt.bin', expires=600)
+    req = urllib.request.Request(url, data=b'payload-bytes', method='PUT')
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.status == 200
+    assert s3_env.store['uploads/rt.bin'] == b'payload-bytes'
+    assert backend.get('uploads/rt.bin') == b'payload-bytes'
+
+
 def test_s3_missing_bucket_raises():
     # bucket 校验先于 boto3 导入（配置错误比依赖缺失更可操作）——无 boto3 环境也能跑
     from flask_server.config import Config
@@ -301,3 +330,7 @@ def test_facade_s3_end_to_end(facade_env, monkeypatch, s3_env):
     assert facade_env.get('facade/x.bin') == b'\x00\x01\x02'
     assert facade_env.list('facade/') == ['facade/x.bin']
     assert facade_env.backend_name == 's3'
+    # 门面委托预签名 PUT（S3 后端）
+    put_url = facade_env.presigned_put_url('facade/put.bin', expires=300)
+    assert 'X-Amz-Signature' in put_url
+    assert 'X-Amz-Expires=300' in put_url

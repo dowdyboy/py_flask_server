@@ -29,7 +29,7 @@
 - 🧪 **质量门禁**：`ruff`（全仓库）+ `mypy`（仅 `flask_server/`）静态检查、`pytest` 覆盖率门槛 85%、
   单测 `--timeout=120` 防挂死
 - 🛡️ **安全基线**：路径穿越防护、URI 脱敏、限流、安全响应头（CSP/HSTS）、可信代理 XFF 最右解析
-- 🐳 **容器化**：多阶段 Dockerfile + dev/prod compose + CI（`.github/workflows/` 2 个 workflow：
+- 🐳 **容器化**：多阶段 Dockerfile（含 HEALTHCHECK）+ dev/prod compose + CI（`.github/workflows/` 2 个 workflow：
   `ci.yml` 的 11 个 job + `release.yml`；含真实 MySQL/Redis、Windows、多进程冒烟、类型检查、依赖锁定）
 
 ## 🚀 快速开始（5 分钟）
@@ -54,6 +54,9 @@ python server.py          # 或 make dev / .\scripts\dev.ps1 (Windows)
 
 ```bash
 python scripts/scaffold.py my_project --author "Your Name"
+# 或按白名单裁剪模块（写入生成项目的 .env.example）：
+python scripts/scaffold.py my_project --modules api        # 预设：纯 API 服务
+python scripts/scaffold.py my_project --modules auth,mqtt  # 自由组合（all=全部）
 ```
 
 ## 📁 项目结构

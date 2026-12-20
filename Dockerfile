@@ -39,6 +39,12 @@ USER appuser
 # 暴露端口
 EXPOSE 5000
 
+# 健康检查（liveness）：python:3.12-slim 无 curl，用标准库 urllib 探测。
+# 用 healthz（进程存活即 200）而非 readyz——依赖（DB/Redis）故障属"就绪"语义，
+# 不应据此判定容器失败而触发重启循环。端口跟随 SERVER_PORT（默认 5000）。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import os,sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('SERVER_PORT','5000')+'/api/v1/healthz',timeout=3).status==200 else 1)"
+
 # 默认生产入口：waitress WSGI 服务器（单进程多线程，零额外依赖）
 # WebSocket 场景请改用: CMD ["python", "server.py"]（Flask-SocketIO，需安装 Flask-SocketIO）
 # Linux 生产多进程: CMD ["python", "wsgi_gunicorn.py"]（需安装 gunicorn）

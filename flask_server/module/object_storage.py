@@ -102,6 +102,9 @@ class LocalObjectStorageBackend:
     def presigned_url(self, key, expires=3600):
         raise StorageError('本地后端不支持预签名 URL（S3 后端提供）')
 
+    def presigned_put_url(self, key, expires=3600, content_type=None):
+        raise StorageError('本地后端不支持预签名 URL（S3 后端提供）')
+
 
 class S3ObjectStorageBackend:
     """S3 兼容后端（boto3；AWS S3 / MinIO 等）。构造即校验配置与依赖，失败抛 StorageError。"""
@@ -194,6 +197,20 @@ class S3ObjectStorageBackend:
                           Params={'Bucket': self._bucket, 'Key': _validate_key(key)},
                           ExpiresIn=int(expires))
 
+    def presigned_put_url(self, key, expires=3600, content_type=None):
+        """生成预签名 PUT URL（客户端凭此 URL 直接上传，不经过服务端中转）
+
+        content_type 参与 SigV4 签名：指定时上传方必须携带**完全相同**的
+        Content-Type 头，否则签名校验失败（403 SignatureDoesNotMatch）——
+        前端直传场景务必保证两端一致；不指定则上传方也不应设置该头。
+        """
+        params = {'Bucket': self._bucket, 'Key': _validate_key(key)}
+        if content_type:
+            params['ContentType'] = content_type
+        return self._call(self._client.generate_presigned_url, what='presign-put',
+                          ClientMethod='put_object', Params=params,
+                          ExpiresIn=int(expires))
+
 
 class ObjectStorage:
     """对象存储门面：按 STORAGE_BACKEND 解析后端（首次使用时构建并缓存）。
@@ -259,6 +276,14 @@ class ObjectStorage:
     def presigned_url(self, key, expires=3600):
         """预签名 GET URL（仅 S3 后端；本地后端抛 StorageError）"""
         return self._resolve().presigned_url(key, expires=expires)
+
+    def presigned_put_url(self, key, expires=3600, content_type=None):
+        """预签名 PUT URL（仅 S3 后端；客户端直传上传）
+
+        content_type 指定时参与签名，上传方必须发送相同的 Content-Type 头。
+        """
+        return self._resolve().presigned_put_url(key, expires=expires,
+                                                 content_type=content_type)
 
 
 # 进程级单例（与 local_file_storage/tcp_server 等同风格；配置变化自动重建后端）

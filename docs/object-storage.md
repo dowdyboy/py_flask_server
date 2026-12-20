@@ -22,7 +22,15 @@ keys = object_storage.list('avatars/')
 
 # 预签名 URL（仅 S3 后端；有效期内任何人可下载，适合前端直传/直下）
 url = object_storage.presigned_url('avatars/1.png', expires=3600)
+
+# 预签名 PUT URL（仅 S3 后端；客户端凭此 URL 直接上传，不经过服务端中转）
+put_url = object_storage.presigned_put_url('uploads/avatar.png', expires=3600,
+                                           content_type='image/png')
 ```
+
+> **预签名 PUT 的 Content-Type 约束**：`content_type` 参与 SigV4 签名——指定时
+> 上传方必须携带**完全相同**的 `Content-Type` 头，否则 403 SignatureDoesNotMatch；
+> 不指定时上传方也不应设置该头。
 
 key 约定：存储内相对路径（`'/'` 分隔）；反斜杠自动归一、前导斜杠去除、
 含 `..` 路径段的 key 一律拒绝（两个后端的安全语义一致）。
@@ -69,6 +77,7 @@ S3_REGION=us-east-1          # MinIO 默认区域即可
 |---|---|---|
 | `delete` 不存在的 key | 抛 `StorageError` | 幂等成功（S3 语义） |
 | `presigned_url` | 抛 `StorageError` | 预签名 GET URL（SigV4） |
+| `presigned_put_url` | 抛 `StorageError` | 预签名 PUT URL（SigV4；content_type 参与签名） |
 | `list` 上限 | 无限制（目录遍历） | 单页 1000 条（S3 API 限制） |
 | 空目录 | 可存在 | 无目录概念（key 前缀） |
 
