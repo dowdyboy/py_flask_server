@@ -49,6 +49,15 @@
 | `MQTT_HOST` | `0.0.0.0` | MQTT 监听地址 |
 | `MQTT_PORT` | `1883` | MQTT 监听端口 |
 | `MQTT_MAX_CONNECTIONS` | `256` | MQTT 并发连接上限（超限拒绝新连接；`≤0` 表示不限制）。空闲/保活按 MQTT 标准 keep_alive×1.5 机制断开 |
+| `MQTT_AUTH` | `none` | MQTT 连接认证：`none` = 开放 broker（默认）；`api_key` = API Key 认证（password 字段 = Key 明文，需 `API_KEYS_ENABLED=true`），详见 [api-keys.md](api-keys.md) |
+| `MQTT_TLS_ENABLED` | `false` | MQTT TLS 加密监听（证书须已存在于板子——自签/内部 CA，离线部署不依赖公网） |
+| `MQTT_CERT_FILE` | _未设置_ | 服务器证书（PEM）；TLS 启用时必填，缺失/不存在启动失败 |
+| `MQTT_KEY_FILE` | _未设置_ | 私钥（PEM）；TLS 启用时必填 |
+| `MQTT_CA_FILE` | _未设置_ | 可选：CA 证书（mTLS 校验客户端证书） |
+| `MQTT_CLIENT_CERT` | `none` | 客户端证书校验：`none`/`optional`/`required`（默认单向 TLS） |
+| `MQTT_MAX_TLS_VERSION` | _空_ | TLS 版本上限：`TLSv1_2`/`TLSv1_3`；空 = Python 默认 |
+| `MQTT_MAX_MSGS_PER_SEC` | `0` | 每连接每秒消息数上限（`0` = 不限制）；超限消息丢弃并节流记日志，**不断开连接** |
+| `MQTT_MAX_PAYLOAD_BYTES` | `0` | 单条消息负载字节上限（`0` = 不限制）；超限丢弃并记日志 |
 | `CORS_ORIGINS` | `*` | CORS 允许来源，`*` 或逗号分隔列表 |
 | `API_TITLE` | `Flask Server API` | Swagger 文档标题（`/docs`、`/openapi.json`） |
 | `API_VERSION` | `v1` | 接口版本（同时用于 `/api/v1/health` 返回的 version 字段） |
@@ -100,6 +109,7 @@
 | `RBAC_ENABLED` | `false` | 是否启用 RBAC 权限系统（依赖 `AUTH_ENABLED=true`，否则启动失败）。角色/权限模型、`@require_perm`/`@require_roles` 装饰器与管理接口，详见 [rbac.md](rbac.md) |
 | `RBAC_DEFAULT_ROLE` | `user` | 新用户注册后自动授予的默认角色（启动时确保存在；空权限） |
 | `RBAC_ADMIN_ROLE` | `admin` | 管理员角色名（内置角色，持通配权限 `'*'`；RBAC 管理接口以 `rbac:manage` 权限为准，默认只有 admin 覆盖） |
+| `API_KEYS_ENABLED` | `false` | 是否启用 API Key 认证（机器对机器凭据，`X-API-KEY` 头与用户 Token 并行）；管理接口 `/api/v1/api-keys` 与 `@require_api_key` 装饰器随之启用，详见 [api-keys.md](api-keys.md) |
 | `AUDIT_ENABLED` | `true` | 是否记录审计日志（登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件）。配置 `SQLALCHEMY_URI` 时落库 `audit_log` 表，否则降级为结构化日志行（`[AUDIT]` 前缀），详见 [audit.md](audit.md) |
 | `AUDIT_RETENTION_DAYS` | `90` | 数据库审计记录保留天数（写入时惰性清理，节流最多每小时一次；`0` = 永不过期；负数告警回退默认） |
 | `METRICS_ENABLED` | `true` | 是否启用 Prometheus 指标（`/metrics`） |
@@ -134,6 +144,7 @@
 | `AUTH_ENABLED` | `false` | 拦截器不再强制 token（认证功能整体停用；接口存在性见下行） |
 | `AUTH_APIS_ENABLED` | `true` | `/api/v1/auth/*` 路由不注册 |
 | `RBAC_ENABLED` | `false` | 权限装饰器退化为仅校验登录；`/api/v1/rbac/*` 路由不注册 |
+| `API_KEYS_ENABLED` | `false` | API Key 系统整体停用（拦截器不识别 `X-API-KEY`；`/api/v1/api-keys` 路由不注册） |
 | `AUDIT_ENABLED` | `true` | 不记录审计事件；`/api/v1/audit/*` 路由不注册 |
 | `API_DOCS_ENABLED` | `true` | `/openapi.json`、`/docs` 等文档路由不注册（校验不受影响） |
 | `WEBAUI_ENABLED` | `true` | `/` 与静态 catch-all 不注册 |

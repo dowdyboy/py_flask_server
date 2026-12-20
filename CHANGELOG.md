@@ -5,6 +5,37 @@
 
 ## [Unreleased]
 
+### 新增（第二批：API Key 认证 + MQTT 认证对接 / TLS / DoS 防护）
+
+- **API Key 认证系统**（`API_KEYS_ENABLED`，默认关闭；机器对机器凭据，与用户
+  Token 并行的第二条认证路径）：
+  - `fsk_` 前缀 + 32 字节随机 Key；**明文只在创建响应出现一次**，存储只落
+    SHA-256 哈希；scopes 复用 RBAC 权限语法（`resource:action` + 通配）
+  - 全局门：`AUTH_ENABLED=true` 时拦截器识别 `X-API-KEY`（有效 Key 替代 Token；
+    无效 Key 回退 Token 校验不误伤并存场景，且记审计）
+  - `@require_api_key(*scopes)` 装饰器（不依赖拦截器，`AUTH_ENABLED=false` 也可用；
+    功能未开启 → 503 明确报错）；`@require_perm`/`@require_roles` 对 Key 身份的
+    scopes 判定/拒绝语义
+  - 管理接口 `/api/v1/api-keys`（创建/列表/撤销，需 `api-key:manage` 权限，
+    随模块裁剪）；存储跟随 AUTH_STORE（memory / sqlalchemy `api_key` 表）
+  - 审计事件：apikey.created/revoked/verify、authz.check（Key 越权）、mqtt.connect
+- **MQTT 认证对接**：`MQTT_AUTH=api_key` 自动接线 `on_authenticate`（CONNECT 的
+  password 字段 = Key 明文；存储异常 fail-closed）；或手动
+  `mqtt_server.on_authenticate(mqtt_authenticator)`
+- **MQTT TLS**：`MQTT_TLS_ENABLED` + `MQTT_CERT_FILE`/`MQTT_KEY_FILE`（自签/内部
+  CA 均可——离线部署不依赖公网）；mTLS（`MQTT_CA_FILE` + `MQTT_CLIENT_CERT=
+  optional/required`）；`MQTT_MAX_TLS_VERSION`；证书缺失/不存在启动期 fail-fast
+- **MQTT DoS 防护**：`MQTT_MAX_MSGS_PER_SEC`（每连接每秒消息数）与
+  `MQTT_MAX_PAYLOAD_BYTES`（单条负载上限）——超限消息丢弃并节流记日志（同一
+  client+原因每 10s 最多一条），**不断开连接**（避免合法设备被踢后重连风暴）
+- 测试：tests/test_api_key.py 24 例（校验/存储/服务/装配/拦截器/装饰器/管理接口/
+  审计/MQTT 对接，含并发同名创建唯一性）、tests/test_mqtt_server.py +6 例
+  （自签证书 TLS 往返端到端、TLS 配置 fail-fast ×2、限速固定窗口单元、限速端到端
+  不断连、负载上限）
+- 文档：新增 docs/api-keys.md；mqtt-server.md 配置表/部署注意同步（TLS/限速/
+  MQTT_AUTH）；configuration.md 10 个新变量行 + 模块裁剪表；README 特性条目；
+  .env.example 同步
+
 ### 新增（PostgreSQL 支持）
 
 - **PostgreSQL 作为一等数据库后端**：`SQLALCHEMY_URI` 用 `postgresql+<驱动>://` 前缀

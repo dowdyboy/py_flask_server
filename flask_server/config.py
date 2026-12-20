@@ -187,6 +187,39 @@ class Config:
         self.mqtt_port = _parse_int('MQTT_PORT', 1883)
         # 并发连接上限（超限拒绝新连接，防线程/文件句柄耗尽；≤0 表示不限制）
         self.mqtt_max_connections = _parse_int('MQTT_MAX_CONNECTIONS', 256)
+        # 连接认证模式：none = 开放 broker（默认；除非自行注册 on_authenticate）；
+        # api_key = 用 API Key 系统认证（CONNECT 的 password 字段 = Key 明文，
+        # 需 API_KEYS_ENABLED=true；由 init_api_key 自动接线，详见 docs/api-keys.md）
+        self.mqtt_auth = (os.environ.get('MQTT_AUTH', 'none') or 'none').strip().lower()
+        # TLS 加密（MQTT_TLS_ENABLED=true；证书文件必须已存在于板子——自签或内部 CA，
+        # 离线部署不依赖公网；缺 cert/key 配置时启动 fail-fast）
+        self.mqtt_tls_enabled = os.environ.get('MQTT_TLS_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+        self.mqtt_cert_file = os.environ.get('MQTT_CERT_FILE') or None
+        self.mqtt_key_file = os.environ.get('MQTT_KEY_FILE') or None
+        # 可选：CA 证书（mTLS 时校验客户端证书）与客户端证书校验模式
+        # none/optional/required（amqtt ListenerVerifyMode 语义；默认 none = 单向 TLS）
+        self.mqtt_ca_file = os.environ.get('MQTT_CA_FILE') or None
+        self.mqtt_client_cert = (os.environ.get('MQTT_CLIENT_CERT', 'none') or 'none').strip().lower()
+        if self.mqtt_client_cert not in ('none', 'optional', 'required'):
+            self.mqtt_client_cert = _warn_invalid(
+                'MQTT_CLIENT_CERT', self.mqtt_client_cert, 'must be none/optional/required', 'none')
+        # TLS 版本上限（TLSv1_2/TLSv1_3；空 = Python 默认）
+        self.mqtt_max_tls_version = (os.environ.get('MQTT_MAX_TLS_VERSION', '') or '').strip() or None
+        if self.mqtt_max_tls_version and self.mqtt_max_tls_version not in ('TLSv1_2', 'TLSv1_3'):
+            self.mqtt_max_tls_version = _warn_invalid(
+                'MQTT_MAX_TLS_VERSION', self.mqtt_max_tls_version,
+                'must be TLSv1_2/TLSv1_3', None)
+        # 每连接消息限速（条/秒；0 = 不限制，默认）。超限消息**丢弃并记日志**、
+        # 不断开连接（避免合法设备因抖动被踢后重连风暴）。高危场景建议显式配置
+        self.mqtt_max_msgs_per_sec = _parse_int('MQTT_MAX_MSGS_PER_SEC', 0)
+        if self.mqtt_max_msgs_per_sec < 0:
+            self.mqtt_max_msgs_per_sec = _warn_invalid(
+                'MQTT_MAX_MSGS_PER_SEC', self.mqtt_max_msgs_per_sec, 'must be >= 0', 0)
+        # 单条消息负载上限（字节；0 = 不限制，默认）。超限丢弃并记日志
+        self.mqtt_max_payload_bytes = _parse_int('MQTT_MAX_PAYLOAD_BYTES', 0)
+        if self.mqtt_max_payload_bytes < 0:
+            self.mqtt_max_payload_bytes = _warn_invalid(
+                'MQTT_MAX_PAYLOAD_BYTES', self.mqtt_max_payload_bytes, 'must be >= 0', 0)
 
         # CORS 允许的来源
         _cors_raw = os.environ.get('CORS_ORIGINS', '*')
@@ -360,6 +393,12 @@ class Config:
         self.rbac_default_role = (os.environ.get('RBAC_DEFAULT_ROLE', 'user') or 'user').strip()
         # 管理员角色名（内置角色持有通配权限 '*'；RBAC 管理接口以它作为授权依据）
         self.rbac_admin_role = (os.environ.get('RBAC_ADMIN_ROLE', 'admin') or 'admin').strip()
+
+        # API Key 系统（默认关闭；机器对机器凭据，与用户 Token 并行的认证路径）。
+        # 开启后：AUTH_ENABLED=true 时拦截器识别 X-API-KEY 头（替代 Token）；
+        # 管理接口 /api/v1/api-keys 需 'api-key:manage' 权限；@require_api_key 装饰器
+        # 保护机器接口（不依赖拦截器）。MQTT_AUTH=api_key 依赖本开关。详见 docs/api-keys.md
+        self.api_keys_enabled = os.environ.get('API_KEYS_ENABLED', 'false').lower() in ('1', 'true', 'yes')
 
         # 持久化审计日志（默认开启；配置 SQLALCHEMY_URI 时落库，否则降级为结构化日志行）
         # 记录登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件，实现见 component/audit.py

@@ -15,6 +15,7 @@
 - ✅ **参数校验 + Swagger**：flask-smorest 自动校验入参并生成 `/docs` 文档；OpenAPI 声明 `X-AUTH-TOKEN` 安全方案
 - 🔐 **认证骨架**：注册/登录/双 Token/改密/登出所有设备/refresh 重用检测（默认关闭，一键开启）
 - 🛡️ **RBAC 权限系统**：角色→权限（支持 `resource:*`/`*` 通配）、`@require_perm`/`@require_roles` 装饰器、角色管理接口、首个注册用户自动成管理员的 bootstrap、越权自动审计（详见 [rbac.md](docs/rbac.md)）
+- 🔑 **API Key 认证**：机器对机器凭据（`X-API-KEY` 头，与用户 Token 并行），scopes 复用 RBAC 权限语法；`@require_api_key` 装饰器、管理接口（创建/列表/撤销）、过期/撤销立即生效、越权自动审计；MQTT 连接认证可复用同一套 Key（详见 [api-keys.md](docs/api-keys.md)）
 - 📝 **持久化审计日志**：登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件落库（无数据库时自动降级结构化日志），保留策略惰性清理，分页查询接口（详见 [audit.md](docs/audit.md)）
 - 🗃️ **对象存储**：统一 put/get/delete/exists/list/presigned_url 接口，本地文件系统 / S3 兼容（AWS S3、MinIO，可选依赖 boto3）双后端，key 安全校验内置（详见 [object-storage.md](docs/object-storage.md)）
 - ✂️ **模块裁剪**：webui / API 文档 / 认证接口 / 示例 / RBAC / 审计 / MQTT 等各模块均可经 `.env` 开关启停，内置接口随模块裁剪（探针等部署基础设施始终保留），按项目需要组合接口面（开关总表见 [configuration.md](docs/configuration.md) 的"模块裁剪"一节）

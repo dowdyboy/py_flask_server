@@ -83,6 +83,16 @@ def _permission_matches(granted, required):
     return False
 
 
+def permission_matches(granted: str, required: str) -> bool:
+    """单条已授予权限是否覆盖所需权限（公开接口：API Key 的 scopes 校验复用本匹配）"""
+    return _permission_matches(granted, required)
+
+
+def validate_permission(permission: str) -> str:
+    """权限串格式校验（公开接口：API Key scopes 复用）；非法抛 ValueError"""
+    return _validate_permission(permission)
+
+
 # ------------------------- 存储层 -------------------------
 
 
@@ -594,12 +604,25 @@ def require_perm(permission):
     - 未登录 → 401（code 4002）
     - RBAC_ENABLED=false → 退化为仅校验登录（放行）
     - 已登录但缺权限 → 403（code 4005）+ 审计 authz.check(denied)
+
+    API Key 身份（拦截器经 X-API-KEY 认证、request.info['auth_via']=='api_key'、
+    无 uid）：权限检查改走 Key 的 scopes；RBAC 关闭时同样退化为"仅登录校验"。
+    机器接口如需**只**接受 API Key（拒绝用户 Token），用 @require_api_key。
     """
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             uid, username = _resolve_current_user()
             if uid is None:
+                info = getattr(request, 'info', None) or {}
+                if info.get('auth_via') == 'api_key':
+                    if not config.rbac_enabled:
+                        return func(*args, **kwargs)
+                    scopes = info.get('api_key_scopes') or []
+                    if not any(permission_matches(g, permission) for g in scopes):
+                        return _forbidden_response(None, info.get('api_key_name'),
+                                                   permission)
+                    return func(*args, **kwargs)
                 return _unauthorized_response()
             if not config.rbac_enabled:
                 return func(*args, **kwargs)
@@ -620,6 +643,13 @@ def require_roles(*roles):
         def wrapper(*args, **kwargs):
             uid, username = _resolve_current_user()
             if uid is None:
+                info = getattr(request, 'info', None) or {}
+                if info.get('auth_via') == 'api_key':
+                    # API Key 持 scopes 而非角色——按角色的接口请改用
+                    # @require_perm（scopes 语法）或 @require_api_key
+                    return _forbidden_response(
+                        None, info.get('api_key_name'),
+                        ','.join(roles) + '（角色不适用 API Key）')
                 return _unauthorized_response()
             if not config.rbac_enabled:
                 return func(*args, **kwargs)

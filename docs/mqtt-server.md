@@ -93,6 +93,15 @@ amqtt 自身的运行日志走标准 logging 模块（logger 名 `amqtt.*`）：
 | `MQTT_HOST` | `0.0.0.0` | 监听地址 |
 | `MQTT_PORT` | `1883` | 监听端口 |
 | `MQTT_MAX_CONNECTIONS` | `256` | 并发连接上限（超限拒绝新连接；`≤0` 不限制） |
+| `MQTT_AUTH` | `none` | 连接认证：`none` = 开放 broker（默认）；`api_key` = API Key 认证（CONNECT 的 password 字段 = Key 明文；需 `API_KEYS_ENABLED=true`，由 init_api_key 自动接线，详见 [api-keys.md](api-keys.md)） |
+| `MQTT_TLS_ENABLED` | `false` | TLS 加密监听（证书文件须已存在于板子——自签/内部 CA，离线部署不依赖公网） |
+| `MQTT_CERT_FILE` | _未设置_ | 服务器证书（PEM）；`MQTT_TLS_ENABLED=true` 时必填，缺失/文件不存在启动失败（fail-fast） |
+| `MQTT_KEY_FILE` | _未设置_ | 私钥（PEM）；同上必填 |
+| `MQTT_CA_FILE` | _未设置_ | 可选：CA 证书（mTLS 时校验客户端证书） |
+| `MQTT_CLIENT_CERT` | `none` | 客户端证书校验：`none`/`optional`/`required`（amqtt ListenerVerifyMode 语义；默认单向 TLS） |
+| `MQTT_MAX_TLS_VERSION` | _空_ | TLS 版本上限：`TLSv1_2`/`TLSv1_3`；空 = Python 默认 |
+| `MQTT_MAX_MSGS_PER_SEC` | `0` | 每连接每秒消息数上限（`0` = 不限制）。超限消息**丢弃并节流记日志**、不断开连接（避免合法设备因抖动被踢后重连风暴） |
+| `MQTT_MAX_PAYLOAD_BYTES` | `0` | 单条消息负载字节上限（`0` = 不限制）。超限丢弃并记日志 |
 
 ## 部署注意
 
@@ -100,10 +109,14 @@ amqtt 自身的运行日志走标准 logging 模块（logger 名 `amqtt.*`）：
   由 `post_worker_init` 在 `workers>1` 时禁启（需 `WORKER_NUM=1` 或独立进程部署）
 - **未注册 `on_message` 处理器时不启动**（告警，与 TCP/UDP 同语义）——避免"起了个
   空转 broker"的假象
-- **认证**：默认开放（任何客户端可连可发）。暴露到公网前务必注册
-  `@mqtt_server.on_authenticate`（查库/校验设备密钥），并考虑前置 TLS
-  （amqtt 支持 TLS 监听，本模板未内置配置项，需要时在 `_build_broker_config`
-  的 listener 里加 `ssl` 段自行扩展）
+- **认证**：默认开放（任何客户端可连可发）。暴露到公网前务必启用认证：
+  `MQTT_AUTH=api_key`（API Key 认证，设备凭据统一管理，详见 [api-keys.md](api-keys.md)）
+  或自行注册 `@mqtt_server.on_authenticate`（查库/校验设备密钥）
+- **TLS**：`MQTT_TLS_ENABLED=true` + 证书文件即可（自签/内部 CA 均可，离线部署
+  不依赖公网）；mTLS（校验客户端证书）配 `MQTT_CA_FILE` + `MQTT_CLIENT_CERT=required`
+- **DoS 防护**：`MQTT_MAX_MSGS_PER_SEC` / `MQTT_MAX_PAYLOAD_BYTES`（默认 0=不限制）——
+  超限消息丢弃并节流记日志（同一 client+原因最多每 10s 一条，防洪泛刷日志），
+  **不断开连接**；高危场景（公网暴露）建议显式配置
 - **内存**：retained 表与订阅关系在进程内存，进程重启即失（clean_session=1 语义）；
   连接数上界受 `MQTT_MAX_CONNECTIONS` 约束，无无界增长面
 

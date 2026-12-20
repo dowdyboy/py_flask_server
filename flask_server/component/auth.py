@@ -705,7 +705,8 @@ def _is_exempt_path(path):
 
 def auth_interceptor():
     """全局认证拦截（AUTH_ENABLED=true 时注册为 before_request）：
-    对 /api/ 下未豁免路径要求有效 token"""
+    对 /api/ 下未豁免路径要求有效 token（API_KEYS_ENABLED=true 时
+    X-API-KEY 头为替代凭据）"""
     # CORS 预检（OPTIONS）不携带凭据，必须放行由 CORS 层处理，
     # 否则跨域前端的所有 API 调用都会在 preflight 阶段被 401 拦截
     if request.method == 'OPTIONS':
@@ -716,6 +717,22 @@ def auth_interceptor():
         return None
     if _is_exempt_path(path):
         return None
+    # API Key 路径（API_KEYS_ENABLED=true）：X-API-KEY 优先于 Token。
+    # Key 无效时**回退** Token 校验而非直接 401——"旧 Key 头 + 有效 Token"
+    # 并存的客户端不应被误伤；无效 Key 本身记审计（探测行为可见）。
+    if config.api_keys_enabled:
+        api_key_header = request.headers.get('X-API-KEY')
+        if api_key_header:
+            from .api_key import ApiKeyService
+            record = ApiKeyService.verify(api_key_header)
+            if record is not None:
+                request.info['auth_via'] = 'api_key'
+                request.info['api_key_id'] = record.id
+                request.info['api_key_name'] = record.name
+                request.info['api_key_scopes'] = record.scopes
+                return None
+            AuditService.record('apikey.verify', result=RESULT_FAILURE,
+                                detail={'reason': 'unknown_or_revoked_or_expired'})
     user = AuthService.get_user_by_token(request.headers.get('X-AUTH-TOKEN'))
     if user is None:
         return _unauthorized_response()

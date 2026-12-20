@@ -4,9 +4,11 @@
 from .user import UserPO
 from .role import RolePO, UserRolePO
 from .audit_log import AuditPO
+from .api_key import ApiKeyPO
 
 __all__ = [
     'UserPO',
     'RolePO', 'UserRolePO',
     'AuditPO',
+    'ApiKeyPO',
 ]

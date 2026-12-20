@@ -42,6 +42,7 @@ _CONTROLLER_GATES = {
     'rbac_controller': 'rbac_enabled',          # RBAC_ENABLED（管理接口随模块走）
     'audit_controller': 'audit_enabled',        # AUDIT_ENABLED（查询接口随模块走）
     'mqtt_ops_controller': 'mqtt_enabled',      # MQTT_ENABLED（/api/v1/ops/mqtt 随模块走）
+    'api_key_controller': 'api_keys_enabled',   # API_KEYS_ENABLED（管理接口随模块走）
 }
 
 

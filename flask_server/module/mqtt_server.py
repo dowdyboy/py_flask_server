@@ -19,12 +19,17 @@ MQTT_ENABLED=true 但依赖缺失时启动直接失败（fail-fast）——协�
 
 语义与边界（完整说明见 docs/mqtt-server.md）：
   - 协议：MQTT 3.1.1 全量报文；QoS 0/1/2；主题通配（+/#）；retained 消息；
-    last will；clean_session=1（不支持持久会话/离线消息队列）
+    last will；clean_session=1（不支持持久会话/离线消息队列）；
+    TLS（MQTT_TLS_ENABLED=true，证书文件必须已存在于板子；amqtt ListenerConfig 语义）
   - 认证：@mqtt_server.on_authenticate 返回 False 拒绝连接（未注册 = 全部放行）；
-    amqtt 要求至少一个认证插件给出明确结果，本桥接插件恒定返回布尔值
+    amqtt 要求至少一个认证插件给出明确结果，本桥接插件恒定返回布尔值；
+    MQTT_AUTH=api_key 时由 init_api_key 自动接线 API Key 认证（component/api_key.py）
   - 分发模型：每客户端连接一个串行分发线程——同一连接的消息按到达顺序处理，
     不同连接并行（与 TCP 服务器的每连接一线程模型一致）；处理器异常记日志
     并走 on_error 钩子，不会中断 broker
+  - DoS 防护：MQTT_MAX_MSGS_PER_SEC（每连接每秒消息数）与 MQTT_MAX_PAYLOAD_BYTES
+    （单条负载字节数）——超限消息丢弃并节流记日志，不断开连接（避免合法设备
+    因抖动被踢后重连风暴）；默认 0=不限制
   - 线程模型：amqtt 跑在独立线程 + 独立 asyncio 事件循环里，与 Flask 进程
     的线程模型互不干扰；handler 里可调 mqtt_server.publish()（线程安全）
   - 多进程：与其它协议服务器相同——gunicorn 多 worker 会端口冲突，
@@ -33,6 +38,8 @@ MQTT_ENABLED=true 但依赖缺失时启动直接失败（fail-fast）——协�
 
 import asyncio
 import atexit
+import os
+import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -43,11 +50,13 @@ from ..util import Logger
 # 只有 start() 时才 fail-fast。桥接插件类在依赖可用时才定义。
 try:
     from amqtt.broker import Broker
+    from amqtt.contexts import ListenerTLSVersion, ListenerVerifyMode
     from amqtt.plugins.base import BaseAuthPlugin, BasePlugin
     _AMQTT_AVAILABLE = True
     _AMQTT_IMPORT_ERROR = None
 except ImportError as _e:
     Broker = None
+    ListenerTLSVersion = ListenerVerifyMode = None
     BaseAuthPlugin = BasePlugin = None
     _AMQTT_AVAILABLE = False
     _AMQTT_IMPORT_ERROR = _e
@@ -89,6 +98,8 @@ class MqttServer:
     _START_TIMEOUT = 10
     # publish()/stop() 跨线程等待 broker 循环处理的上限（秒）
     _PUBLISH_TIMEOUT = 10
+    # 超限丢弃日志的节流间隔（秒）：同一 client+原因最多每 10s 记一条（防洪泛时刷日志）
+    _DROP_LOG_INTERVAL = 10.0
 
     def __init__(self, name='mqtt'):
         self.name = name
@@ -103,6 +114,10 @@ class MqttServer:
         self._session_executors = {}
         self._clients = {}
         self._executors_lock = threading.Lock()
+        # DoS 防护状态：每连接每秒消息计数（固定窗口）+ 超限丢弃日志节流表
+        self._rate_windows = {}      # client_id -> [window_start_ts, count]
+        self._drop_log_ts = {}       # client_id -> {kind: last_log_ts}
+        self._rate_lock = threading.Lock()
         self._atexit_registered = False
 
     # ---------------- 处理器注册（装饰器，风格同 ProtocolServer） ----------------
@@ -159,12 +174,14 @@ class MqttServer:
         Returns:
             True 已启动 / False 未注册 on_message 处理器（告警不启动，与 TCP/UDP 一致）
         Raises:
-            RuntimeError: amqtt 未安装（fail-fast）/ 绑定失败 / 启动超时
+            RuntimeError: amqtt 未安装（fail-fast）/ TLS 证书配置缺失或文件不存在 /
+                绑定失败 / 启动超时
         """
         if not _AMQTT_AVAILABLE:
             raise RuntimeError(
                 'MQTT_ENABLED=true 需要可选依赖 amqtt：pip install amqtt'
                 f'（导入失败：{_AMQTT_IMPORT_ERROR}）')
+        self._validate_tls_config()
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return True
@@ -194,6 +211,25 @@ class MqttServer:
             atexit.register(self.stop)
             self._atexit_registered = True
         return True
+
+    def _validate_tls_config(self):
+        """TLS 配置校验（fail-fast，与 amqtt 缺失同策略）：
+        MQTT_TLS_ENABLED=true 时 cert/key 必须已配置且文件存在——证书在板子本地
+        （自签/内部 CA），离线部署不依赖公网；路径错误在启动期给出明确原因，
+        而不是等 amqtt 抛笼统的 BrokerError"""
+        if not config.mqtt_tls_enabled:
+            return
+        missing = [name for name, val in (('MQTT_CERT_FILE', config.mqtt_cert_file),
+                                          ('MQTT_KEY_FILE', config.mqtt_key_file))
+                   if not val]
+        if missing:
+            raise RuntimeError(
+                'MQTT_TLS_ENABLED=true 需要配置证书：' + '、'.join(missing)
+                + '（自签或内部 CA 证书，文件须已存在于板子；见 docs/mqtt-server.md）')
+        for var, path in (('MQTT_CERT_FILE', config.mqtt_cert_file),
+                          ('MQTT_KEY_FILE', config.mqtt_key_file)):
+            if not os.path.isfile(path):
+                raise RuntimeError(f'{var} 指向的文件不存在：{path}（检查路径/挂载）')
 
     def _run_loop(self):
         """broker 线程主体：新建事件循环 → 构建并启动 Broker → run_forever 直到 stop()"""
@@ -265,15 +301,31 @@ class MqttServer:
     def _build_broker_config(self):
         """把框架配置翻译成 amqtt Broker 配置（listeners + 桥接插件）"""
         max_conn = config.mqtt_max_connections
+        listener = {
+            'type': 'tcp',
+            'bind': f'{config.mqtt_host}:{config.mqtt_port}',
+            # amqtt 用 -1 表示不限制（与框架 ≤0=不限制的语义对齐）
+            'max_connections': max_conn if max_conn > 0 else -1,
+        }
+        # TLS：MQTT_TLS_ENABLED=true 时传证书给 amqtt（ListenerConfig 语义；
+        # 配置完整性已在 start() 的 _validate_tls_config 校验）
+        if config.mqtt_tls_enabled:
+            listener.update({
+                'ssl': True,
+                'certfile': config.mqtt_cert_file,
+                'keyfile': config.mqtt_key_file,
+                # 字符串→枚举显式转换：amqtt 的 ListenerConfig._validate 只转换
+                # max_tls_version；client_cert 以字符串进入时 _CLIENT_CERT_VERIFY_MODE
+                # 的查找依赖 StrEnum 的 hash/eq 行为（跨版本不保证）——这里转成
+                # 枚举成员最稳妥（已是枚举时幂等）
+                'client_cert': ListenerVerifyMode(config.mqtt_client_cert),
+            })
+            if config.mqtt_ca_file:
+                listener['cafile'] = config.mqtt_ca_file
+            if config.mqtt_max_tls_version:
+                listener['max_tls_version'] = ListenerTLSVersion(config.mqtt_max_tls_version)
         return {
-            'listeners': {
-                'default': {
-                    'type': 'tcp',
-                    'bind': f'{config.mqtt_host}:{config.mqtt_port}',
-                    # amqtt 用 -1 表示不限制（与框架 ≤0=不限制的语义对齐）
-                    'max_connections': max_conn if max_conn > 0 else -1,
-                }
-            },
+            'listeners': {'default': listener},
             'plugins': {
                 'flask_server.module.mqtt_server.MqttBridgePlugin': {},
             },
@@ -319,6 +371,7 @@ class MqttServer:
                 'connections': len(broker.sessions),
                 'subscriptions': sum(len(v) for v in broker.subscriptions.values()),
                 'retained': len(broker.retained_messages),
+                'tls': bool(config.mqtt_tls_enabled),
             }
         except Exception:
             # broker 内部状态在关闭竞态下可能不可读；状态查询永远不抛
@@ -341,6 +394,9 @@ class MqttServer:
         with self._executors_lock:
             executor = self._session_executors.pop(client_id, None)
             self._clients.pop(client_id, None)
+        with self._rate_lock:
+            self._rate_windows.pop(client_id, None)
+            self._drop_log_ts.pop(client_id, None)
         if executor is not None:
             executor.shutdown(wait=False)
 
@@ -359,8 +415,39 @@ class MqttServer:
             executors = list(self._session_executors.values())
             self._session_executors.clear()
             self._clients.clear()
+        with self._rate_lock:
+            self._rate_windows.clear()
+            self._drop_log_ts.clear()
         for executor in executors:
             executor.shutdown(wait=False)
+
+    # ---------------- DoS 防护（每连接限速 + 负载上限） ----------------
+
+    def _rate_allow(self, client_id):
+        """每连接每秒消息数检查（固定窗口；True=放行）。
+
+        MQTT_MAX_MSGS_PER_SEC<=0 时调用方不会走到这里（不限制）。
+        """
+        now = time.time()
+        with self._rate_lock:
+            win = self._rate_windows.get(client_id)
+            if win is None or now - win[0] >= 1.0:
+                self._rate_windows[client_id] = [now, 1]
+                return True
+            win[1] += 1
+            return win[1] <= config.mqtt_max_msgs_per_sec
+
+    def _log_dropped(self, client_id, kind, detail):
+        """超限丢弃日志（节流：同一 client+原因最多每 _DROP_LOG_INTERVAL 一条，
+        防洪泛时日志被刷爆）"""
+        now = time.time()
+        with self._rate_lock:
+            kinds = self._drop_log_ts.setdefault(client_id, {})
+            if now - kinds.get(kind, 0.0) < self._DROP_LOG_INTERVAL:
+                return
+            kinds[kind] = now
+        Logger.warn(f'{self.name}: dropped message from {client_id} '
+                    f'({kind} limit exceeded: {detail})')
 
     def _dispatch(self, hook, args):
         """执行用户处理器并捕获异常：异常 → Logger.error(traceback) → on_error 钩子
@@ -383,6 +470,9 @@ class MqttServer:
     def _dispatch_message(self, client_id, topic, data, qos):
         """消息分发入口（amqtt 事件协程调用，立即返回）：投递到该客户端的串行执行器。
 
+        先做 DoS 防护检查（负载上限 + 每连接限速；0=不限制）——超限消息丢弃
+        并节流记日志，不投递给处理器。
+
         连接刚断开的竞态下执行器可能已关闭——此时丢弃消息并告警（客户端都不在了，
         投递也没有意义）。
         """
@@ -393,6 +483,17 @@ class MqttServer:
             return
         client = self._clients.get(client_id) or MqttClient(client_id)
         payload = bytes(data) if data else b''
+        # DoS 防护：单条负载上限
+        if config.mqtt_max_payload_bytes > 0 \
+                and len(payload) > config.mqtt_max_payload_bytes:
+            self._log_dropped(client_id, 'payload',
+                              f'{len(payload)} > {config.mqtt_max_payload_bytes} bytes')
+            return
+        # DoS 防护：每连接每秒消息数
+        if config.mqtt_max_msgs_per_sec > 0 and not self._rate_allow(client_id):
+            self._log_dropped(client_id, 'rate',
+                              f'> {config.mqtt_max_msgs_per_sec}/sec')
+            return
         try:
             executor = self._session_executor(client_id)
         except RuntimeError:
