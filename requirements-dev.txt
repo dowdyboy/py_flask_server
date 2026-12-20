@@ -14,3 +14,8 @@ pip-audit>=2.7,<3.0
 # 生产环境按需安装（pip install ".[s3]" / ".[mqtt]"），不属于运行时必需
 boto3>=1.35,<2.0
 amqtt>=0.12.2,<0.13
+# PostgreSQL 集成测试（tests/test_sqlalchemy_integration.py，TEST_DB_URI 驱动）
+# 需要真实驱动：psycopg（主路径）与 pg8000（裁剪系统纯 Python 路径）各跑一遍
+# 同一套用例（CI test-postgres job）；默认测试跑 SQLite 不需要这两个包
+psycopg[binary]>=3.1,<4.0
+pg8000>=1.31,<2.0

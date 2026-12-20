@@ -47,6 +47,14 @@ waitress>=3.0.2,<4.0
 # 全部有 armv7l/aarch64 wheel，ARM 离线部署见 docs/mqtt-server.md）
 # amqtt>=0.12.2,<0.13
 
+# 可选：PostgreSQL 驱动（SQLALCHEMY_URI 前缀 postgresql+psycopg://；
+# psycopg[binary] 的 wheel 自带 libpq，x86_64/aarch64 离线部署零系统依赖）。
+# 裁剪系统（Buildroot/Yocto）/32 位 ARM 等无 libpq 环境改用纯 Python 驱动
+# pg8000（前缀 postgresql+pg8000://，零系统依赖、全架构 wheel），
+# 选型见 docs/configuration.md 的"数据库"一节：
+# psycopg[binary]>=3.1,<4.0
+# pg8000>=1.31,<2.0
+
 # 可选：生产多进程/WebSocket 部署（Linux，Windows 不支持 gunicorn）
 # gunicorn>=23.0.0,<24.0
 # eventlet>=0.36.0,<1.0  # WebSocket 支持（SOCKETIO_ASYNC_MODE=eventlet）

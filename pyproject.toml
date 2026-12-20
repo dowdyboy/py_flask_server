@@ -91,6 +91,19 @@ mqtt = [
     # 0.12.x 线内锁定：broker API 未经跨小版本验证，升级前跑全量 MQTT 测试
     "amqtt>=0.12.2,<0.13",
 ]
+postgres = [
+    # PostgreSQL 驱动（SQLALCHEMY_URI 前缀 postgresql+psycopg://）。
+    # binary 变体的 wheel 自带 libpq（静态打包）——x86_64/aarch64/musl 离线部署
+    # 均零系统依赖；适用于服务器与 64 位 ARM 边缘设备
+    "psycopg[binary]>=3.1,<4.0",
+]
+postgres-pure = [
+    # 裁剪系统（Buildroot/Yocto，无包管理器）/32 位 ARM（armv7）等无 libpq 的
+    # 环境：纯 Python 驱动（SQLALCHEMY_URI 前缀 postgresql+pg8000://），
+    # 直说 PG 协议、零系统依赖、全架构 wheel；性能低于 libpq 系驱动，
+    # 边缘场景的 CRUD 负载足够
+    "pg8000>=1.31,<2.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/dowdyboy/py_flask_server"

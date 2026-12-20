@@ -1,4 +1,9 @@
-"""SQLAlchemy 事务与 CRUD 集成测试（默认 SQLite 临时库；设置 TEST_DB_URI 环境变量可跑真实 MySQL）"""
+"""SQLAlchemy 事务与 CRUD 集成测试
+
+默认 SQLite 临时库；设置 TEST_DB_URI 环境变量可跑真实 MySQL / PostgreSQL
+（同一套用例，驱动经 URI 前缀区分：mysql+pymysql:// / postgresql+psycopg:// /
+postgresql+pg8000://——CI 的 PostgreSQL job 用 psycopg3 与 pg8000 各跑一遍）。
+"""
 
 import os
 
@@ -12,20 +17,37 @@ from flask_server import config
 # 必须用 importlib 获取真实子模块
 sa_module = import_module('flask_server.module.sqlalchemy')
 
-# CI 中设置 TEST_DB_URI 时跑真实 MySQL（如 mysql+pymysql://root:root@127.0.0.1:3306/testdb?charset=utf8mb4）
+# CI 中设置 TEST_DB_URI 时跑真实库（如 mysql+pymysql://root:root@127.0.0.1:3306/testdb?charset=utf8mb4
+# 或 postgresql+psycopg://postgres:postgres@127.0.0.1:5432/testdb）
 _TEST_DB_URI = os.environ.get('TEST_DB_URI')
 
 
-def _ensure_mysql_database(uri):
-    """SQLAlchemy 不自动建库：经 pymysql 直连（不指定库）创建目标数据库"""
+def _ensure_database(uri):
+    """SQLAlchemy 不自动建库：按 URI 驱动直连（不指定目标库）创建之（幂等）。
+
+    CREATE DATABASE 不支持参数化：先校验库名为合法标识符（防标识符注入，
+    与 verify_real_env 一致）。
+    """
     import re
-    import pymysql
     from sqlalchemy.engine import make_url
 
     url = make_url(uri)
-    # CREATE DATABASE 不支持参数化：校验库名为合法标识符（防标识符注入，与 verify_real_env 一致）
-    if not re.fullmatch(r'[A-Za-z0-9_]+', url.database or ''):
-        raise ValueError(f'illegal database name: {url.database!r}')
+    db_name = url.database or ''
+    if not re.fullmatch(r'[A-Za-z0-9_]+', db_name):
+        raise ValueError(f'illegal database name: {db_name!r}')
+    driver = (url.drivername or '').lower()
+    if driver.startswith('mysql'):
+        _ensure_mysql_database(url, db_name)
+    elif driver.startswith('postgresql'):
+        _ensure_postgres_database(url, db_name)
+    else:
+        raise ValueError(f'unsupported driver for database creation: {driver!r}')
+
+
+def _ensure_mysql_database(url, db_name):
+    """MySQL：pymysql 直连（不指定库）+ CREATE DATABASE IF NOT EXISTS"""
+    import pymysql
+
     conn = pymysql.connect(
         host=url.host, port=url.port or 3306,
         user=url.username, password=url.password or '',
@@ -34,18 +56,54 @@ def _ensure_mysql_database(uri):
     try:
         with conn.cursor() as cur:
             cur.execute(
-                f'CREATE DATABASE IF NOT EXISTS `{url.database}` '
+                f'CREATE DATABASE IF NOT EXISTS `{db_name}` '
                 f'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
         conn.commit()
     finally:
         conn.close()
 
 
+def _ensure_postgres_database(url, db_name):
+    """PostgreSQL：连维护库 postgres，目标库不存在时创建（幂等）。
+
+    驱动按可用性选择：psycopg（主路径）→ pg8000（裁剪系统纯 Python 路径）。
+    CI 的 service 容器通常已按 POSTGRES_DB 建好库，这里是幂等兜底。
+    """
+    host, port = url.host, url.port or 5432
+    user, password = url.username, url.password or ''
+    try:
+        import psycopg
+    except ImportError:
+        psycopg = None
+    if psycopg is not None:
+        with psycopg.connect(host=host, port=port, user=user, password=password,
+                             dbname='postgres', autocommit=True) as conn:
+            cur = conn.execute('SELECT 1 FROM pg_database WHERE datname = %s', (db_name,))
+            if cur.fetchone() is None:
+                conn.execute(f'CREATE DATABASE "{db_name}"')
+        return
+    try:
+        import pg8000
+    except ImportError:
+        raise RuntimeError(
+            'PostgreSQL 集成测试需要驱动：pip install "psycopg[binary]" 或 pg8000')
+    conn = pg8000.connect(host=host, port=port, user=user, password=password,
+                          database='postgres')
+    conn.autocommit = True
+    try:
+        cur = conn.cursor()
+        cur.execute('SELECT 1 FROM pg_database WHERE datname = %s', (db_name,))
+        if cur.fetchone() is None:
+            cur.execute(f'CREATE DATABASE "{db_name}"')
+    finally:
+        conn.close()
+
+
 @pytest.fixture
 def db_env(monkeypatch, tmp_path):
-    """初始化 SQLAlchemy + 测试模型，测试后清理（默认 sqlite；TEST_DB_URI 时用 MySQL）"""
+    """初始化 SQLAlchemy + 测试模型，测试后清理（默认 sqlite；TEST_DB_URI 时用真实库）"""
     if _TEST_DB_URI:
-        _ensure_mysql_database(_TEST_DB_URI)
+        _ensure_database(_TEST_DB_URI)
         uri = _TEST_DB_URI
     else:
         db_file = tmp_path / 'it.db'

@@ -60,6 +60,45 @@ jobs:
       - name: Run tests against real MySQL
         run: pytest tests/test_sqlalchemy_integration.py tests/test_sqlite.py -v
 
+  # 真实 PostgreSQL：同一套集成测试跑两遍——psycopg3（主路径，binary wheel
+  # 自带 libpq）与 pg8000（裁剪系统/32 位 ARM 的纯 Python 路径），URI 前缀
+  # 区分驱动，验证 SQLAlchemy 两种 dialect 端到端行为一致。
+  test-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      TEST_DB_URI: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/testdb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run tests against real PostgreSQL (psycopg3 driver)
+        run: pytest tests/test_sqlalchemy_integration.py tests/test_sqlite.py -v
+      - name: Run tests against real PostgreSQL (pg8000 pure driver)
+        env:
+          TEST_DB_URI: postgresql+pg8000://postgres:postgres@127.0.0.1:5432/testdb
+        run: pytest tests/test_sqlalchemy_integration.py -v
+
   # 真实 Redis：Streams / GETDEL / XAUTOCLAIM / XPENDING 这些语义只有连真 Redis 才验证得到。
   # 其余用例全走 FakeRedis 替身，替身与真实实现的差异恰恰是 bug 藏身之处，
   # 因此 tests/test_redis_live.py 由 REDIS_URL 驱动、单独一个 job 跑。

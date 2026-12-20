@@ -159,10 +159,36 @@ export SQLALCHEMY_URI='mysql+pymysql://username:password@host:3306/database_name
 # 实际文件为 instance/storage/app.db；固定位置请用绝对路径 sqlite:////data/app.db）
 export SQLALCHEMY_URI='sqlite:///storage/app.db'
 
+# 或 PostgreSQL（驱动二选一，见下文"PostgreSQL"小节）
+# export SQLALCHEMY_URI='postgresql+psycopg://user:pass@host:5432/dbname'
+# export SQLALCHEMY_URI='postgresql+pg8000://user:pass@host:5432/dbname'
+
 # 注意：SQLITE_DB_PATH 只用于轻量封装 flask_server.module.sqlite（裸 sqlite3），
 # 不参与 SQLAlchemy ORM / Flask-Migrate
 # export SQLITE_DB_PATH='storage/app.db'
 ```
+
+### PostgreSQL
+
+`SQLALCHEMY_URI` 用 `postgresql+<驱动>://` 前缀选择驱动，ORM 代码零改动：
+
+| 驱动 | URI 前缀 | 安装 | 适用 |
+|---|---|---|---|
+| **psycopg3**（推荐） | `postgresql+psycopg://` | `pip install ".[postgres]"` | 服务器（x86_64）与 64 位 ARM（aarch64）边缘设备——binary wheel **自带 libpq**，离线部署零系统依赖 |
+| **pg8000** | `postgresql+pg8000://` | `pip install ".[postgres-pure]"` | **裁剪系统**（Buildroot/Yocto，无包管理器）与 32 位 ARM（armv7）等无 libpq 环境——纯 Python 直说 PG 协议，零系统依赖、全架构 wheel |
+
+选型要点：
+
+- **裁剪系统**没有包管理器，装不了 libpq，psycopg3 的纯 Python 模式（同样需要
+  libpq）也不成立——这种环境**用 pg8000**。性能低于 libpq 系驱动，边缘场景的
+  CRUD 负载足够；确需 libpq 性能时，在 rootfs 构建期把 libpq 交叉编译进镜像
+  后可改用 psycopg3。
+- **离线部署**：两个驱动都是 wheel 进离线包（方式同 boto3/amqtt）；psycopg[binary]
+  按架构选 manylinux wheel（x86_64/aarch64/musl 均有），pg8000 为纯 Python wheel
+  全架构通用。
+- 密码含特殊字符时按 URI 规范百分号编码（`urllib.parse.quote_plus`）。
+- `scripts/backup.py` / `restore.py` 目前仅支持 MySQL（mysqldump/mysql 客户端）；
+  PostgreSQL 备份请直接用 `pg_dump` / `pg_restore`。
 
 ### 反射与迁移共存约束
 

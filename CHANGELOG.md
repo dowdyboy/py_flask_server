@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+### 新增（PostgreSQL 支持）
+
+- **PostgreSQL 作为一等数据库后端**：`SQLALCHEMY_URI` 用 `postgresql+<驱动>://` 前缀
+  选择驱动，ORM 代码零改动（SQLAlchemy dialect）。双驱动按部署形态选型：
+  - **psycopg3**（`.[postgres]` extras）：服务器（x86_64）与 64 位 ARM 边缘设备——
+    binary wheel 自带 libpq（静态打包），离线部署零系统依赖
+  - **pg8000**（`.[postgres-pure]` extras）：**裁剪系统**（Buildroot/Yocto，无包管理器）
+    与 32 位 ARM（armv7）等无 libpq 环境——纯 Python 直说 PG 协议，零系统依赖、
+    全架构 wheel；边缘 CRUD 负载性能足够
+- **测试**：`tests/test_sqlalchemy_integration.py` 的建库逻辑按 URI 驱动分发
+  （MySQL: pymysql / PostgreSQL: psycopg→pg8000，幂等）；同一套用例两驱动各跑一遍
+- **CI**：新增 `test-postgres` job（postgres:16 service；psycopg3 跑全量集成+sqlite，
+  pg8000 跑集成），与 `test-mysql` 对称
+- 文档：configuration.md 新增"PostgreSQL"小节（驱动选型表/裁剪系统要点/离线部署/
+  URI 编码）；README 数据库特性更新；requirements 注释段与 extras 同步
+- 已知边界：`scripts/backup.py`/`restore.py`/`verify_real_env.py` 仍为 MySQL 专用
+  （PostgreSQL 备份用 pg_dump/pg_restore，文档已注明）；离线部署包（deployments/）
+  尚未内置 PG 驱动 wheel，按"驱动 wheel 进离线包"的既有模式补充
+
 ### 新增（功能增强第一批：HEALTHCHECK / scaffold --modules / 预签名 PUT / 调度器时区）
 
 - **Dockerfile HEALTHCHECK**：镜像内置健康检查（`python:3.12-slim` 无 curl，用标准库
