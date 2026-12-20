@@ -21,8 +21,12 @@
 - 文档：configuration.md 新增"PostgreSQL"小节（驱动选型表/裁剪系统要点/离线部署/
   URI 编码）；README 数据库特性更新；requirements 注释段与 extras 同步
 - 已知边界：`scripts/backup.py`/`restore.py`/`verify_real_env.py` 仍为 MySQL 专用
-  （PostgreSQL 备份用 pg_dump/pg_restore，文档已注明）；离线部署包（deployments/）
-  尚未内置 PG 驱动 wheel，按"驱动 wheel 进离线包"的既有模式补充
+  （PostgreSQL 备份用 pg_dump/pg_restore，文档已注明）
+- **离线部署包内置 PG 驱动**：aarch64 包 += psycopg + psycopg-binary（wheel 自带
+  libpq，闭包校验 58 wheel 通过，SHA256SUMS 重算自验通过）；armv7 包 += pg8000 +
+  scramp + asn1crypto（纯 Python 零系统依赖，闭包校验 35 wheel 通过）；两包 lock
+  新增带注释的条目组、README 第 15 节同步（aarch64 注明裁剪/musl 系统的 pg8000
+  回退路径）
 
 ### 新增（功能增强第一批：HEALTHCHECK / scaffold --modules / 预签名 PUT / 调度器时区）
 

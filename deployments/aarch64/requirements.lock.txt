@@ -89,3 +89,10 @@ transitions==0.9.3
 typer==0.29.5
 typing-inspection==0.4.5
 websockets==15.0.1
+
+# ---- 可选组件：PostgreSQL 驱动（SQLALCHEMY_URI 用 postgresql+psycopg:// 前缀）----
+# psycopg-binary wheel 自带 libpq（静态打包）——离线部署零系统依赖；与板子运行时
+# Python 3.11.18 匹配（cp311 wheel）。裁剪/musl 等无法使用 libpq 的 aarch64 系统
+# 改用纯 Python 驱动 pg8000（postgresql+pg8000:// 前缀，见 armv7 包说明）。
+psycopg==3.3.10
+psycopg_binary==3.3.10

@@ -475,15 +475,21 @@ sha256sum runtime/*.tar.gz wheels/*.whl > SHA256SUMS
 
 ---
 
-## 15. 可选组件（S3 对象存储 / MQTT 服务器）
+## 15. 可选组件（S3 对象存储 / MQTT 服务器 / PostgreSQL 驱动）
 
-离线包已内置两个可选功能的完整依赖闭包（`requirements.lock.txt` 末尾两组条目，
+离线包已内置三个可选功能的完整依赖闭包（`requirements.lock.txt` 末尾三组条目，
 install.sh 会一并安装）——**不启用时零影响**（不会被 import，仅占包体积）。
 
 | 组件 | 启用方式 | 依赖 | 板端配置 |
 |---|---|---|---|
 | S3 对象存储后端 | `STORAGE_BACKEND=s3` | boto3（纯 Python）+ 闭包 7 包 | `S3_ENDPOINT_URL` / `S3_BUCKET` / 凭据，见 `config/env.example` |
 | MQTT 协议服务器 | `MQTT_ENABLED=true` | amqtt + 闭包 20 包（含 pydantic_core 等 aarch64 原生 wheel） | `MQTT_HOST` / `MQTT_PORT` / `MQTT_MAX_CONNECTIONS` |
+| PostgreSQL 驱动 | `SQLALCHEMY_URI` 用 `postgresql+psycopg://` 前缀 | psycopg + psycopg-binary（2 包，wheel 自带 libpq） | `SQLALCHEMY_URI`，选型见 `docs/configuration.md` |
+
+> **裁剪/musl 系统的 aarch64 板子**：psycopg-binary 提供 manylinux（glibc）与
+> musllinux wheel，但若 rootfs 为自定义构建、上述 wheel 均不适用时，改用纯
+> Python 驱动 pg8000（`postgresql+pg8000://` 前缀）——把 armv7 包 lock 中的
+> pg8000/scramp/asn1crypto 三个条目移入本包 lock，重跑打包脚本即可。
 
 典型组合（树莓派 + 板内 MinIO + 设备 MQTT 接入）：
 

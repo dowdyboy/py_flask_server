@@ -547,7 +547,7 @@ cryptography 等通常也有，可按需加回 lock）。
 
 ---
 
-## 15. 可选组件（S3 对象存储）
+## 15. 可选组件（S3 对象存储 / PostgreSQL 驱动）
 
 离线包已内置 S3 对象存储后端的完整依赖闭包（boto3 及 botocore/urllib3 等 7 包，
 **全部纯 Python wheel**，`requirements.lock.txt` 末尾条目，install.sh 一并安装）——
@@ -564,6 +564,17 @@ S3_SECRET_ACCESS_KEY=你的sk
 
 改完重启服务生效。功能细节见仓库文档 `docs/object-storage.md`。
 
+**PostgreSQL 驱动**已内置 **pg8000**（纯 Python、直说 PG 协议、零系统依赖），
+`SQLALCHEMY_URI` 用 `postgresql+pg8000://` 前缀。裁剪系统（Buildroot/Yocto，
+无包管理器）与 32 位 ARM 拿不到 libpq，psycopg3 不可用（纯 Python 模式也要
+封装 libpq）——pg8000 是本包唯一可离线使用的 PostgreSQL 驱动。性能低于
+libpq 系驱动，边缘 CRUD 负载足够；选型详见 `docs/configuration.md`。
+
+```bash
+# /opt/pyflask/app/.env
+SQLALCHEMY_URI='postgresql+pg8000://user:pass@127.0.0.1:5432/appdb'
+```
+
 **MQTT 协议服务器在 armv7 包中未内置**：amqtt 的原生依赖（psutil /
 argon2-cffi-bindings / PyYAML / pydantic_core）在 PyPI 没有 armv7 wheel。
 需要 MQTT 时二选一：
@@ -571,5 +582,5 @@ argon2-cffi-bindings / PyYAML / pydantic_core）在 PyPI 没有 armv7 wheel。
 1. 板上编译安装（需要 gcc 等构建工具链；联网 `pip install amqtt` 或本地源码安装）
 2. 换用 [aarch64 部署包](../aarch64/README.md)（树莓派 3B 可装 64 位系统获得 aarch64）
 
-**不需要 S3 时如何瘦身**：从 `requirements.lock.txt` 删除 boto3 条目组，重跑
+**不需要时如何瘦身**：从 `requirements.lock.txt` 删除 boto3 或 pg8000 条目组，重跑
 `python scripts/build_deploy_package.py --arch armv7` 重新打包即可。

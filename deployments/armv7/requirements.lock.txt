@@ -52,3 +52,12 @@ python-dateutil==2.9.0.post0
 s3transfer==0.19.4
 six==1.17.0
 urllib3==2.6.3
+
+# ---- 可选组件：PostgreSQL 驱动（SQLALCHEMY_URI 用 postgresql+pg8000:// 前缀）----
+# 裁剪系统（Buildroot/Yocto，无包管理器）与 32 位 ARM 拿不到 libpq，psycopg3 不可用
+# （纯 Python 模式也要封装 libpq）；pg8000 纯 Python 直说 PG 协议，零系统依赖、
+# 纯 Python wheel 全架构通用。性能低于 libpq 系驱动，边缘 CRUD 负载足够。
+# （pg8000 依赖的 python-dateutil 已在上方 boto3 闭包内，无需重复添加）
+pg8000==1.31.8
+scramp==1.5.0
+asn1crypto==1.5.1
