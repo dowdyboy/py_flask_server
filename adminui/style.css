@@ -1,0 +1,319 @@
+/* PyFlask 管理控制台样式（深色运维风格；CSP style-src 允许内联，但全部内聚在此文件） */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    background: #0d1b2a;
+    color: #e0e6f0;
+    font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+    font-size: 14px;
+    min-height: 100vh;
+}
+
+a { color: #4cc9f0; text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ---------- 登录页 ---------- */
+
+.login-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 20px;
+}
+
+.login-card {
+    width: 100%;
+    max-width: 400px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 36px 32px;
+}
+
+.login-card h1 {
+    font-size: 1.6rem;
+    font-weight: 300;
+    margin-bottom: 6px;
+}
+
+.login-card h1 span { color: #4cc9f0; font-weight: 700; }
+
+.login-sub { color: #8899aa; margin-bottom: 24px; font-size: 0.9rem; }
+
+.login-card label {
+    display: block;
+    margin-bottom: 16px;
+    color: #a0b0c0;
+    font-size: 0.9rem;
+}
+
+.login-card input {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 10px 12px;
+    background: #0a1420;
+    border: 1px solid #2a3a4a;
+    border-radius: 6px;
+    color: #e0e6f0;
+    font-size: 0.95rem;
+}
+
+.login-card input:focus { outline: none; border-color: #4cc9f0; }
+
+.login-alt { margin-top: 18px; text-align: center; font-size: 0.85rem; }
+
+.hint { color: #667788; font-size: 0.8rem; margin-top: 8px; line-height: 1.5; }
+
+.form-error {
+    background: rgba(231, 76, 60, 0.15);
+    border: 1px solid rgba(231, 76, 60, 0.4);
+    color: #ff8a80;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+}
+
+/* ---------- 顶栏与导航 ---------- */
+
+.topbar {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 0 24px;
+    height: 56px;
+    background: #10243e;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+.brand { font-size: 1.1rem; font-weight: 300; white-space: nowrap; }
+.brand span { color: #4cc9f0; font-weight: 700; }
+
+.nav { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
+
+.nav-item {
+    padding: 8px 14px;
+    border-radius: 6px;
+    color: #a0b0c0;
+    white-space: nowrap;
+    transition: background 0.15s;
+}
+
+.nav-item:hover { background: rgba(255, 255, 255, 0.06); text-decoration: none; }
+
+.nav-item.active { background: rgba(76, 201, 240, 0.15); color: #4cc9f0; }
+
+.user-area { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.user-name { color: #a0b0c0; font-size: 0.9rem; }
+
+/* ---------- 内容区 ---------- */
+
+.content { padding: 24px; max-width: 1200px; margin: 0 auto; }
+
+.page-title { font-size: 1.3rem; font-weight: 400; margin-bottom: 4px; }
+.page-sub { color: #667788; font-size: 0.85rem; margin-bottom: 20px; }
+
+/* ---------- 卡片 ---------- */
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+}
+
+.card {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 18px 20px;
+}
+
+.card h3 {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #8899aa;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.card .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 0.9rem; }
+.card .kv dt { color: #667788; }
+.card .kv dd { color: #e0e6f0; word-break: break-all; }
+
+.card-unavailable { color: #8899aa; font-size: 0.9rem; }
+.card-unavailable .error { color: #ff8a80; margin-top: 6px; font-size: 0.85rem; }
+
+/* ---------- 徽章与状态点 ---------- */
+
+.badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.badge-ok { background: rgba(46, 204, 113, 0.2); color: #2ecc71; }
+.badge-error { background: rgba(231, 76, 60, 0.2); color: #ff6b5b; }
+.badge-warn { background: rgba(241, 196, 15, 0.2); color: #f1c40f; }
+.badge-info { background: rgba(76, 201, 240, 0.15); color: #4cc9f0; }
+.badge-muted { background: rgba(255, 255, 255, 0.08); color: #8899aa; }
+
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.dot-ok { background: #2ecc71; }
+.dot-error { background: #ff6b5b; }
+.dot-muted { background: #556677; }
+
+/* ---------- 表格 ---------- */
+
+.table-wrap { overflow-x: auto; }
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    vertical-align: top;
+}
+
+th { color: #8899aa; font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+
+td.mono, .mono { font-family: Consolas, 'Courier New', monospace; font-size: 0.85rem; }
+
+tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+.empty-row { text-align: center; color: #556677; padding: 32px 12px; }
+
+/* ---------- 按钮 ---------- */
+
+.btn {
+    display: inline-block;
+    padding: 8px 16px;
+    border: 1px solid #2a3a4a;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #e0e6f0;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.btn:hover { background: rgba(255, 255, 255, 0.12); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn-primary { background: #1a6ea8; border-color: #1a6ea8; }
+.btn-primary:hover { background: #2080c0; }
+
+.btn-danger { background: rgba(231, 76, 60, 0.2); border-color: rgba(231, 76, 60, 0.5); color: #ff8a80; }
+.btn-danger:hover { background: rgba(231, 76, 60, 0.35); }
+
+.btn-ghost { background: transparent; border-color: transparent; color: #8899aa; }
+.btn-ghost:hover { color: #e0e6f0; background: rgba(255, 255, 255, 0.06); }
+
+.btn-sm { padding: 4px 10px; font-size: 0.8rem; }
+
+/* ---------- 表单行 / 过滤器 ---------- */
+
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: flex-end;
+    margin-bottom: 16px;
+}
+
+.toolbar label { display: block; color: #667788; font-size: 0.8rem; margin-bottom: 4px; }
+
+.toolbar input, .toolbar select {
+    padding: 7px 10px;
+    background: #0a1420;
+    border: 1px solid #2a3a4a;
+    border-radius: 6px;
+    color: #e0e6f0;
+    font-size: 0.88rem;
+    min-width: 140px;
+}
+
+.toolbar input:focus, .toolbar select:focus { outline: none; border-color: #4cc9f0; }
+
+/* ---------- 分页 ---------- */
+
+.pager {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 16px;
+    color: #8899aa;
+    font-size: 0.88rem;
+}
+
+/* ---------- Toast ---------- */
+
+.toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: #10243e;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 0.9rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    z-index: 100;
+    max-width: 80vw;
+}
+
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast-error { border-color: rgba(231, 76, 60, 0.6); color: #ff8a80; }
+.toast-success { border-color: rgba(46, 204, 113, 0.6); color: #2ecc71; }
+
+/* ---------- 一次性密钥展示 ---------- */
+
+.secret-banner {
+    background: rgba(241, 196, 15, 0.1);
+    border: 1px solid rgba(241, 196, 15, 0.4);
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    font-size: 0.88rem;
+}
+
+.secret-banner .secret-value {
+    display: block;
+    margin: 8px 0;
+    font-family: Consolas, monospace;
+    color: #f1c40f;
+    word-break: break-all;
+    user-select: all;
+}
+
+/* ---------- 加载/错误占位 ---------- */
+
+.loading, .view-error { padding: 40px; text-align: center; color: #8899aa; }
+.view-error { color: #ff8a80; }
+
+.hidden { display: none !important; }
+
+/* ---------- 结果明细（任务参数等长内容） ---------- */
+
+.details { color: #8899aa; font-size: 0.82rem; margin-top: 4px; max-width: 420px; word-break: break-all; }

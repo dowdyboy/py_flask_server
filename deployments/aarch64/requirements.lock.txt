@@ -20,6 +20,10 @@
 #
 # 版本来源：仓库根目录 constraints.txt（与 CI 锁定同一套版本），另补
 # cffi==2.1.1 / pycparser==3.12（constraints 缺失的 cryptography 依赖）。
+# 以及 typing-extensions==4.16.0（constraints 为 4.15.0，但 MQTT 组的
+# pydantic 2.14.4 / pydantic_core 2.50.5 要求 >=4.16.0——首版 lock 只校验了
+# 依赖闭包的"成员资格"漏了版本下界，板端解析冲突后修正。typing-extensions
+# 是纯 Python backport 包，升版本无平台/架构影响，基础组件不受影响）。
 #
 # 重新打包流程见 deployments/aarch64/README.md 第 14 节。
 alembic==1.18.5
@@ -47,7 +51,7 @@ PyMySQL==1.1.2
 python-dotenv==1.2.2
 redis==5.3.1
 SQLAlchemy==2.0.46
-typing-extensions==4.15.0
+typing-extensions==4.16.0
 waitress==3.0.2
 webargs==8.7.1
 Werkzeug==3.1.5

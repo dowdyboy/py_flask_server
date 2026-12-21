@@ -43,6 +43,10 @@ _CONTROLLER_GATES = {
     'audit_controller': 'audit_enabled',        # AUDIT_ENABLED（查询接口随模块走）
     'mqtt_ops_controller': 'mqtt_enabled',      # MQTT_ENABLED（/api/v1/ops/mqtt 随模块走）
     'api_key_controller': 'api_keys_enabled',   # API_KEYS_ENABLED（管理接口随模块走）
+    # 管理控制台：页面壳（admin_ui_controller）与数据接口（admin_controller）
+    # 随同一开关裁剪（ADMIN_UI_ENABLED，默认关闭）
+    'admin_ui_controller': 'admin_ui_enabled',
+    'admin_controller': 'admin_ui_enabled',
 }
 
 

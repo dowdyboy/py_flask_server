@@ -18,6 +18,7 @@
 - 🔑 **API Key 认证**：机器对机器凭据（`X-API-KEY` 头，与用户 Token 并行），scopes 复用 RBAC 权限语法；`@require_api_key` 装饰器、管理接口（创建/列表/撤销）、过期/撤销立即生效、越权自动审计；MQTT 连接认证可复用同一套 Key（详见 [api-keys.md](docs/api-keys.md)）
 - 📝 **持久化审计日志**：登录/登出/注册/改密/RBAC 变更/越权拒绝等安全事件落库（无数据库时自动降级结构化日志），保留策略惰性清理，分页查询接口（详见 [audit.md](docs/audit.md)）
 - 🗃️ **对象存储**：统一 put/get/delete/exists/list/presigned_url 接口，本地文件系统 / S3 兼容（AWS S3、MinIO，可选依赖 boto3）双后端，key 安全校验内置（详见 [object-storage.md](docs/object-storage.md)）
+- 🖥️ **管理控制台**（默认关闭，可选）：内置轻量运维界面——概览（健康/队列/调度器/MQTT/最近审计，各卡片独立降级）、任务队列死信一键重放、审计日志查询、API Key 管理、RBAC 角色管理；与业务 WebUI 完全正交（独立前缀 + 独立 `adminui/` 目录 + 独立开关），数据接口统一登录保护，可选 IP 白名单（详见 [admin-ui.md](docs/admin-ui.md)）
 - ✂️ **模块裁剪**：webui / API 文档 / 认证接口 / 示例 / RBAC / 审计 / MQTT 等各模块均可经 `.env` 开关启停，内置接口随模块裁剪（探针等部署基础设施始终保留），按项目需要组合接口面（开关总表见 [configuration.md](docs/configuration.md) 的"模块裁剪"一节）
 - 📄 **HTTP 约定**：统一响应 + 错误码枚举、分页工具（`paginate` + `PageSchema`）、ETag/304、
   `X-RateLimit-*` 配额头
@@ -82,6 +83,7 @@ py_flask_server/
 ├── scripts/                   # 脚手架 / 迁移 / 任务消费者 / 冒烟与压测脚本
 ├── tests/                     # 984 个用例（门槛 85%；实测 90.15%）
 ├── webui/                     # 静态前端（webui_controller 提供页面与静态资源）
+├── adminui/                   # 管理控制台前端（ADMIN_UI_ENABLED 开启时由 admin_ui_controller 服务）
 ├── storage/                   # 上传文件根目录（运行期生成，勿提交）
 ├── deployments/               # ARMv7/aarch64 等离线部署资料
 ├── monitoring/                # 可观测性栈配置（prometheus/grafana/alertmanager + dashboard/告警规则）
@@ -124,6 +126,7 @@ python scripts/scaffold.py my_project   # 生成新项目
 | [RBAC 权限系统](docs/rbac.md) | 角色/权限模型、装饰器、管理接口、存储与引导 |
 | [审计日志](docs/audit.md) | 安全事件落库/日志降级、动作枚举、查询与保留策略 |
 | [对象存储](docs/object-storage.md) | 本地/S3 双后端、MinIO 配置、预签名、ARM 离线部署 |
+| [管理控制台](docs/admin-ui.md) | 内置运维界面：概览/死信重放/审计/API Key/RBAC，与业务 WebUI 正交 |
 | [任务队列](docs/task-queue.md) | 后台任务：定义/入队/消费、重试与死信、状态查询、运维 |
 | [定时任务](docs/scheduler.md) | 调度器：@scheduled 声明 cron/间隔计划、执行模式、触发锁与 misfire 语义 |
 | [部署指南](docs/deployment.md) | Docker、生产入口选型、健康检查、安全建议 |

@@ -52,19 +52,25 @@ def test_copy_template_excludes_coverage_artifacts(tmp_path):
 
 
 def test_copy_template_excludes_deployment_binaries(tmp_path):
-    """deployments 下可再生成的二进制（runtime/wheels）不随模板分发，源码脚本保留。"""
+    """deployments 下可再生成的二进制（runtime/wheels）不随模板分发，源码脚本保留。
+
+    两个架构都断言：EXCLUDE_REL_PATHS 漏列某个架构时，该包的 ~60MB 二进制会被
+    复制进每个 scaffold 测试的 tmp 目录——边缘设备的小 tmpfs 上会撑爆（实测踩过）。
+    """
     src = tmp_path / 'tmpl2'
-    arm = src / 'deployments' / 'armv7'
-    (arm / 'runtime').mkdir(parents=True)
-    (arm / 'wheels').mkdir(parents=True)
-    (arm / 'runtime' / 'cpython.tar.gz').write_text('bin', encoding='utf-8')
-    (arm / 'wheels' / 'x-1.0-py3-none-any.whl').write_text('bin', encoding='utf-8')
-    (arm / 'install.sh').write_text('#!/bin/sh\n', encoding='utf-8')
+    for arch in ('armv7', 'aarch64'):
+        arm = src / 'deployments' / arch
+        (arm / 'runtime').mkdir(parents=True)
+        (arm / 'wheels').mkdir(parents=True)
+        (arm / 'runtime' / 'cpython.tar.gz').write_text('bin', encoding='utf-8')
+        (arm / 'wheels' / 'x-1.0-py3-none-any.whl').write_text('bin', encoding='utf-8')
+        (arm / 'install.sh').write_text('#!/bin/sh\n', encoding='utf-8')
     dst = str(tmp_path / 'out2')
     copy_template(str(src), dst)
-    assert not os.path.exists(os.path.join(dst, 'deployments', 'armv7', 'runtime'))
-    assert not os.path.exists(os.path.join(dst, 'deployments', 'armv7', 'wheels'))
-    assert os.path.exists(os.path.join(dst, 'deployments', 'armv7', 'install.sh'))
+    for arch in ('armv7', 'aarch64'):
+        assert not os.path.exists(os.path.join(dst, 'deployments', arch, 'runtime'))
+        assert not os.path.exists(os.path.join(dst, 'deployments', arch, 'wheels'))
+        assert os.path.exists(os.path.join(dst, 'deployments', arch, 'install.sh'))
 
 
 def test_copy_template_replaces_license_author(tmp_path):
@@ -153,6 +159,24 @@ def test_parse_module_selection_rejects_unknown_and_empty():
         parse_module_selection('nope')
     with pytest.raises(ValueError, match='不能为空'):
         parse_module_selection('  , ')
+
+
+def test_adminui_module_in_whitelist():
+    """管理控制台模块：进入白名单（all 预设自动包含），开关映射到 ADMIN_UI_ENABLED"""
+    assert MODULE_SWITCHES.get('adminui') == 'ADMIN_UI_ENABLED'
+    assert 'adminui' in parse_module_selection('adminui')
+    assert 'adminui' in parse_module_selection('all')
+
+
+def test_main_with_adminui_module_end_to_end(tmp_path):
+    """CLI 端到端：--modules adminui 生成的 .env.example 开启控制台、关闭 webui"""
+    target = str(tmp_path / 'adminui_proj')
+    code = _run_main([target, '--modules', 'adminui'], PROJECT_ROOT)
+    assert code is None
+    with open(os.path.join(target, '.env.example'), encoding='utf-8') as f:
+        content = f.read()
+    assert 'ADMIN_UI_ENABLED=true' in content
+    assert 'WEBAUI_ENABLED=false' in content   # 未选 → 关
 
 
 def test_apply_module_selection_whitelist_semantics(tmp_path):

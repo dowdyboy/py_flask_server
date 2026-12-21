@@ -35,17 +35,23 @@ class HealthView(MethodView):
     @blp.response(200, GraceResultSchema)
     def get(self):
         """健康检查（含 DB/Redis 连通性，结果短 TTL 缓存）"""
-        status = {
-            'status': 'up',
-            'version': config.api_version,
-            'uptime': int(time.time() - _start_time),
-        }
+        return GraceResult.ok(health_snapshot())
 
-        db_ok, redis_ok = _check_dependencies()
-        status['db'] = 'ok' if db_ok else 'error'
-        status['redis'] = 'ok' if redis_ok else 'error'
 
-        return GraceResult.ok(status)
+def health_snapshot():
+    """健康快照（/health 端点与管理控制台 /api/v1/admin/overview 共用，保证两处口径一致）。
+
+    含 DB/Redis 连通性（结果短 TTL 缓存，见 _check_dependencies）。
+    """
+    status = {
+        'status': 'up',
+        'version': config.api_version,
+        'uptime': int(time.time() - _start_time),
+    }
+    db_ok, redis_ok = _check_dependencies()
+    status['db'] = 'ok' if db_ok else 'error'
+    status['redis'] = 'ok' if redis_ok else 'error'
+    return status
 
 
 @blp.route('/healthz')

@@ -29,10 +29,14 @@ ALWAYS_EXCLUDE_DIRS = {'.git', '__pycache__', '.pytest_cache', '.venv', 'venv',
 EXCLUDE_FILES = {'.coverage', 'test-results.xml', '.DS_Store', 'Thumbs.db',
                  # 内部评估/审查历史报告，不应随模板分发给新项目
                  'PROJECT_EVALUATION.md', 'E2E_TEST_REPORT.md'}
-# 相对模板根目录的路径（目录）：再生成的二进制产物，体积大且不应分发给新项目
+# 相对模板根目录的路径（目录）：再生成的二进制产物，体积大且不应分发给新项目。
+# 两个架构的 runtime/wheels 都必须列出——漏掉任何一个，scaffold 测试会把该包
+# （~60MB/份）复制进 tmp 目录；边缘设备的小 tmpfs 上会直接撑爆（实测踩过）
 EXCLUDE_REL_PATHS = {
     os.path.join('deployments', 'armv7', 'runtime'),
     os.path.join('deployments', 'armv7', 'wheels'),
+    os.path.join('deployments', 'aarch64', 'runtime'),
+    os.path.join('deployments', 'aarch64', 'wheels'),
 }
 
 # --modules 白名单：模块名 → .env.example 中的开关变量（均为布尔开关）
@@ -41,6 +45,7 @@ MODULE_SWITCHES = {
     'rbac': 'RBAC_ENABLED',
     'audit': 'AUDIT_ENABLED',
     'webui': 'WEBAUI_ENABLED',
+    'adminui': 'ADMIN_UI_ENABLED',
     'docs': 'API_DOCS_ENABLED',
     'examples': 'EXAMPLES_ENABLED',
     'metrics': 'METRICS_ENABLED',

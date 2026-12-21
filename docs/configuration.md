@@ -66,6 +66,9 @@
 | `API_DOCS_ENABLED` | `true` | API 文档开关：`false` 时 `/openapi.json`、`/docs`（Swagger UI）与 ReDoc 等文档路由整体不注册（`OPENAPI_URL_PREFIX=None` 官方禁用方式）；**参数校验不受影响**，spec 生成照常（只是不对外暴露）。减小对外文档面/攻击面时关闭 |
 | `WEBAUI_ENABLED` | `true` | Webui 开关：`false` 时 `/` 与静态资源 catch-all 路由不注册（纯 API 服务裁剪；`webui/` 目录保留）。注意关闭后未匹配路径一律 404，不再回退 `index.html` |
 | `EXAMPLES_ENABLED` | `true` | 示例接口开关：`false` 时演示路由（`/hello`、`/api/v1/echo`，controller/example_controller.py）不注册。`healthz`/`readyz` 探针属部署基础设施，**始终注册、不受本开关影响**。接入真实业务前建议关闭 |
+| `ADMIN_UI_ENABLED` | `false` | 管理控制台开关：`false` 时控制台页面（`ADMIN_UI_PREFIX` 前缀）与数据接口（`/api/v1/admin/*`）整体不注册。静态资源在 `adminui/` 目录，与业务 WebUI（`WEBAUI_ENABLED` + `webui/`）完全正交。详见 [admin-ui.md](admin-ui.md) |
+| `ADMIN_UI_PREFIX` | `/ops-console` | 控制台 URL 前缀：必须以 `/` 开头、不以 `/` 结尾、不得占用 `/api`（非法值告警回退默认）。启动时检测与已有路由冲突，冲突即 fail-fast 并提示调整 |
+| `ADMIN_UI_ALLOW_IPS` | _空_ | 控制台 IP 白名单（逗号分隔，支持精确 IP 与 CIDR 如 `172.16.0.0/12`；空 = 不限制）。复用 `get_real_ip` 的可信代理解析——置于反向代理后时须把代理网段加入 `TRUSTED_PROXIES`，否则校验到的是代理 IP。非法条目告警并丢弃 |
 | `SECRET_KEY` | _默认值_ | Flask 密钥，生产环境必须修改 |
 | `MAX_CONTENT_LENGTH` | `16777216` | 请求体最大字节数（默认 16MB；须 > 0——0 会让所有带 body 的请求直接 413，非法值告警回退默认） |
 | `SWAGGER_UI_URL` | _CDN_ | Swagger UI 资源 URL（CSS/JS 都从这里取）。`/docs` 的 CSP 会**自动放行该 URL 的 scheme://host**，因此内网镜像/私有 CDN 可直接使用 |
@@ -148,6 +151,7 @@
 | `AUDIT_ENABLED` | `true` | 不记录审计事件；`/api/v1/audit/*` 路由不注册 |
 | `API_DOCS_ENABLED` | `true` | `/openapi.json`、`/docs` 等文档路由不注册（校验不受影响） |
 | `WEBAUI_ENABLED` | `true` | `/` 与静态 catch-all 不注册 |
+| `ADMIN_UI_ENABLED` | `false` | 管理控制台页面（`ADMIN_UI_PREFIX` 前缀）与 `/api/v1/admin/*` 数据接口不注册 |
 | `EXAMPLES_ENABLED` | `true` | `/hello`、`/api/v1/echo` 演示路由不注册 |
 | `MQTT_ENABLED` | `false` | 不启动 broker；`/api/v1/ops/mqtt` 路由不注册 |
 | `TCP_ENABLED` / `UDP_ENABLED` | `false` | 对应协议服务器不启动 |

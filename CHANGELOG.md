@@ -5,6 +5,67 @@
 
 ## [Unreleased]
 
+### 修复（边缘设备 aarch64/树莓派 实测发现的问题）
+
+- **install.sh 拷贝清单漏 `adminui/`**：按脚本部署管理控制台后页面 404（静态目录没上板）；
+  两架构同步修复，并新增 tests/test_deploy_scripts.py 锁定"运行目录 → 拷贝清单"
+  的对应关系（含 README 手动部署/升级拷贝命令的检查）
+- **install.sh 不创建 `storage/` 目录**：按 README 配
+  `SQLALCHEMY_URI=sqlite:////.../storage/app.db` 全新部署时目录不存在 →
+  "unable to open database file" 崩溃循环；两架构脚本主动 `mkdir -p`
+- **README 建表片段鸡生蛋**：`from flask_server import app` 会装配完整应用，
+  RBAC 启动期 init_rbac 要查角色表（表未建 → 崩溃）；改为 `create_core_app()` +
+  `load_po()` 重绑真实模型再 create_all——注意单纯 `import flask_server.model`
+  时 metadata 里只有占位类，create_all 会建出空库
+- **aarch64 离线包依赖冲突**：MQTT 组的 pydantic 2.14.4 / pydantic_core 2.50.5
+  要求 typing-extensions>=4.16.0，而 lock 钉在 4.15.0（打包闭包校验只查成员资格、
+  漏了版本下界）→ 板端 pip ResolutionImpossible；升 4.16.0（纯 Python backport，
+  wheel 已替换、SHA256SUMS 重算、lock 头注释说明）
+- **scaffold EXCLUDE_REL_PATHS 漏 aarch64 二进制**：scaffold 复制测试每份把
+  ~60MB 的 runtime/wheels 拷进 tmp，边缘设备小 tmpfs 会撑爆（实测崩溃）；
+  排除清单补 aarch64 + 回归测试双架构断言
+
+### 新增（管理控制台：内置运维界面）
+
+- **管理控制台**（`ADMIN_UI_ENABLED`，默认关闭；页面挂 `ADMIN_UI_PREFIX` 前缀
+  （默认 `/ops-console`），静态资源在独立的 `adminui/` 目录，数据接口在
+  `/api/v1/admin/*`——与业务 WebUI（`WEBAUI_ENABLED` + `webui/`）完全正交：
+  独立前缀/目录/开关，用户替换业务前端或关闭 webui 模块互不影响）：
+  - 五个视图：概览（健康/队列/调度器/MQTT/最近审计，**各子块独立降级**——
+    后端不可用时 available=False + error，聚合接口永不 500）、任务队列
+    （死信列表 + 一键重放，记审计事件 `task.replayed`）、审计日志（过滤 + 分页）、
+    API Key（创建/撤销，明文仅显示一次）、RBAC（角色 CRUD，内置角色保护）；
+    导航按功能开关（overview.modules）与用户权限自动裁剪
+  - 新增 3 个数据接口：`GET /api/v1/admin/overview`（聚合降级）、
+    `GET /api/v1/admin/dead-letters`（包 task_queue.dead_letters）、
+    `POST /api/v1/admin/dead-letters/<index>/replay`（包 replay_dead，
+    TaskNotFound→404 / 脏数据→400）；其余视图复用既有 auth/audit/api-keys/rbac 接口
+  - 授权：数据接口统一 `require_perm`（`admin:read` / `task:replay`；未登录一律 401，
+    与 audit/rbac 管理接口同策略）；`/me` 响应扩展 `roles`/`permissions` 字段
+    （RBAC 关闭时为空列表，向后兼容）供前端裁剪菜单
+  - 安全：前缀与已有路由冲突启动期 **fail-fast**（检测必须在 controller 注册完成后——
+    controller 按字母序注册、admin 排第一，自身注册时看不到用户路由）；
+    可选 `ADMIN_UI_ALLOW_IPS` 白名单（精确 IP/CIDR，复用 get_real_ip 可信代理解析）；
+    AUTH 关闭/登录接口裁剪时启动期显著告警；页面壳公开（与 webui 同模型），
+    路径穿越防护与 webui_controller 同套 realpath 校验
+  - 前端：原生 JS 单页（零构建步骤）、hash 路由、CSP 合规（script-src 'self'，
+    index.html 零内联脚本——测试守护）；token 存 sessionStorage（关标签页即失效）；
+    所有动态内容转义渲染（XSS 防护）
+  - 已知边界（文档明示）：直接请求 `<prefix>/index.html` 经 werkzeug redirect_defaults
+    重定向两跳落到首页（与 webui `/index.html` → `/` 同机制，浏览器自动跟随）；
+    调度器状态为进程内语义（独立部署时显示 note，非故障）；死信下标为查询时快照
+    （越界 404 刷新重试）
+- 测试：tests/test_admin_ui.py **41 例**（开关裁剪/静态资源与路径安全/重定向链/
+  前缀冲突 fail-fast/自定义前缀/IP 白名单/overview 降级/死信与重放（权限+审计+
+  404/400 语义）/RBAC 授权（bootstrap admin vs 默认角色 403）/与 webui 正交性/
+  启动告警/CSP 内联脚本守护）；test_scaffold.py +2 例（adminui 白名单/端到端）；
+  test_module_switches.py 基线断言随动
+- 工程接线：`_CONTROLLER_GATES` 双模块门控（页面+数据接口随同一开关）；
+  scaffold `--modules adminui`；`.env.example` 新配置段；
+  health_controller 抽出 `health_snapshot()`（/health 与 overview 共用口径）
+- 文档：新增 docs/admin-ui.md；configuration.md 配置表（3 变量）+ 模块裁剪表；
+  README 特性/结构/文档表
+
 ### 修复（Python 3.10 CI 矩阵红）
 
 - **constraints.txt 补齐版本条件 backport 锁定**：CI 测试矩阵含 Python 3.10，

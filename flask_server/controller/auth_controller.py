@@ -161,5 +161,16 @@ class MeView(MethodView):
         if user is None:
             return GraceResult.business_error(ErrorCode.UNAUTHORIZED, '未登录或 Token 已过期'), 401
         # 注意：只返回安全字段，绝不泄露 passwd 哈希
-        return GraceResult.ok(CommonUtil.dict_map(
-            CommonUtil.obj_to_dict(user), mapper_list=['uid', 'username', 'create_time']))
+        data = CommonUtil.dict_map(
+            CommonUtil.obj_to_dict(user), mapper_list=['uid', 'username', 'create_time'])
+        # RBAC 角色/权限（RBAC_ENABLED=false 时为空列表）：管理控制台前端据此裁剪菜单。
+        # 向后兼容的字段扩展：不读这两个字段的既有客户端不受影响。
+        # 延迟导入 rbac 组件（与 component 内部对 auth 的延迟导入对称，避免装配期循环）
+        if config.rbac_enabled:
+            from ..component.rbac import RBACService
+            data['roles'] = sorted(RBACService.roles_of(user.uid))
+            data['permissions'] = sorted(RBACService.permissions_of(user.uid))
+        else:
+            data['roles'] = []
+            data['permissions'] = []
+        return GraceResult.ok(data)

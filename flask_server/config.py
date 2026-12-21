@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import logging
 from pathlib import Path
@@ -554,6 +555,9 @@ class Config:
 
         # Webui配置
         self.webui_dir = os.path.join(self.project_dir, 'webui')
+        # 管理控制台静态资源目录（独立于 webui/：用户替换业务前端不影响控制台；
+        # 由 admin_ui_controller 服务，随 ADMIN_UI_ENABLED 裁剪）
+        self.adminui_dir = os.path.join(self.project_dir, 'adminui')
         # Webui 开关（默认开启）：关闭后 '/' 与静态资源 catch-all 路由不注册
         # （纯 API 服务可裁剪；webui/ 目录本身保留）。注意：关闭后未匹配路径
         # 不再回退 index.html，未知路径一律 404。
@@ -562,6 +566,41 @@ class Config:
         # （/hello、/api/v1/echo）随之裁剪；healthz/readyz 探针属部署基础设施，
         # 始终注册、不受本开关影响。接入真实业务前建议关闭以减小接口面。
         self.examples_enabled = os.environ.get('EXAMPLES_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+
+        # 管理控制台（默认关闭；内置运维界面 adminui/：概览/任务队列死信/审计/API Key/RBAC，
+        # 详见 docs/admin-ui.md）。页面挂 admin_ui_prefix 前缀、数据接口在 /api/v1/admin/*，
+        # 与业务 WebUI（webui_enabled）正交；数据面接口带 require_perm（未登录一律 401，
+        # 与 audit/rbac 管理接口同策略），AUTH_ENABLED=true 时另有全局拦截器保护
+        self.admin_ui_enabled = os.environ.get('ADMIN_UI_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+        # 控制台 URL 前缀：必须以 / 开头、不以 / 结尾，且不得占用 /api 接口面
+        # （/api/* 是统一响应与 webui catch-all 豁免的 reserved 区）
+        _admin_prefix = (os.environ.get('ADMIN_UI_PREFIX', '') or '').strip()
+        if not _admin_prefix:
+            self.admin_ui_prefix = '/ops-console'
+        elif (_admin_prefix.startswith('/') and not _admin_prefix.endswith('/')
+                and _admin_prefix != '/api' and not _admin_prefix.startswith('/api/')):
+            self.admin_ui_prefix = _admin_prefix
+        else:
+            self.admin_ui_prefix = _warn_invalid(
+                'ADMIN_UI_PREFIX', _admin_prefix,
+                "must start with '/' and not end with '/', and must not occupy /api", '/ops-console')
+        # 控制台 IP 白名单（逗号分隔；支持精确 IP 与 CIDR 如 172.16.0.0/12；空 = 不限制）。
+        # 置于反向代理后时须把代理网段加入 TRUSTED_PROXIES，否则 get_real_ip 拿到的是代理 IP。
+        # 非法条目（无法解析为 IP/CIDR）告警并丢弃，不影响其余条目
+        self.admin_ui_allow_ips = []
+        for _entry in (os.environ.get('ADMIN_UI_ALLOW_IPS', '') or '').split(','):
+            _entry = _entry.strip()
+            if not _entry:
+                continue
+            try:
+                if '/' in _entry:
+                    ipaddress.ip_network(_entry, strict=False)
+                else:
+                    ipaddress.ip_address(_entry)
+                self.admin_ui_allow_ips.append(_entry)
+            except ValueError:
+                print(f'[Config WARNING] ADMIN_UI_ALLOW_IPS entry {_entry!r} '
+                      'is not a valid IP/CIDR, ignored')
 
         # 自定义配置
 

@@ -181,6 +181,7 @@ sudo mv python /opt/python3.11
 sudo mkdir -p /opt/pyflask/app /opt/pyflask/wheels /opt/pyflask/logs
 cp -r /path/to/py_flask_server/flask_server \
       /path/to/py_flask_server/webui \
+      /path/to/py_flask_server/adminui \
       /path/to/py_flask_server/storage \
       /path/to/py_flask_server/scripts \
       /path/to/py_flask_server/wsgi.py \
@@ -310,14 +311,30 @@ AUTH_STORE=sqlalchemy
 
 ```bash
 cd /opt/pyflask/app
-sudo /opt/pyflask/venv/bin/python -c "
-from flask_server import app
+sudo /opt/pyflask/venv/bin/python <<'PYEOF'
+from flask_server.factory import create_core_app
 from flask_server.module import sqlalchemy
+from flask_server.module.sqlalchemy import load_po
+
+# create_core_app 只装配配置与数据库、不加载组件：RBAC_ENABLED=true 时完整应用的
+# 启动期 init_rbac 要查角色表，表还没建就查会崩溃（鸡生蛋问题），建表必须走这条轻量路径
+app = create_core_app()
+# load_po 重绑真实 ORM 模型：model/po 在 DB 就绪前被导入时 metadata 里只有占位类，
+# 直接 create_all 会建出空库；load_po（rbac/audit 内部同款机制）重执行模块代码
+for module, cls in [('flask_server.model.po.user', 'UserPO'),
+                    ('flask_server.model.po.role', 'RolePO'),
+                    ('flask_server.model.po.audit_log', 'AuditPO'),
+                    ('flask_server.model.po.api_key', 'ApiKeyPO')]:
+    load_po(module, cls)
+
 db = sqlalchemy()
 with app.app_context():
     db.create_all()
-"
+    print(sorted(db.metadata.tables.keys()))
+PYEOF
 ```
+
+预期输出全部表名（user / rbac_role / rbac_user_role / audit_log / api_key）。
 
 ---
 
@@ -348,7 +365,7 @@ with app.app_context():
 
 ```bash
 # 传新代码上去覆盖
-scp -r flask_server webui scripts wsgi.py pi@<ip>:/opt/pyflask/app/
+scp -r flask_server webui adminui scripts wsgi.py pi@<ip>:/opt/pyflask/app/
 sudo systemctl restart pyflask
 ```
 

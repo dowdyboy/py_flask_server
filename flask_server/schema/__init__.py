@@ -8,6 +8,7 @@ from .auth_schema import (
 from .rbac_schema import RoleCreateSchema, RoleAssignSchema
 from .audit_schema import AuditLogQuerySchema
 from .api_key_schema import ApiKeyCreateSchema
+from .admin_schema import DeadLetterQuerySchema
 
 __all__ = [
     'GraceResultSchema',
@@ -22,4 +23,5 @@ __all__ = [
     'RoleCreateSchema', 'RoleAssignSchema',
     'AuditLogQuerySchema',
     'ApiKeyCreateSchema',
+    'DeadLetterQuerySchema',
 ]

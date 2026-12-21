@@ -450,6 +450,22 @@ def create_app(app_config=None, framework_config=None):
     init_components(app, cfg)
     register_controllers(app, api)
 
+    # 管理控制台（ADMIN_UI_ENABLED）：前缀冲突检测 + IP 白名单守卫 + 启动告警。
+    # 冲突检测必须晚于 register_controllers——controller 按文件名字母序注册，
+    # admin_ui_controller 排第一，自身注册时看不到用户路由（见该模块 check_prefix_conflicts）
+    if cfg.admin_ui_enabled:
+        from .controller.admin_ui_controller import check_prefix_conflicts, make_ip_guard
+        check_prefix_conflicts(app, cfg)
+        app.before_request(make_ip_guard(cfg))
+        if not cfg.auth_enabled:
+            Logger.warn('ADMIN_UI_ENABLED=true 但 AUTH_ENABLED=false：全局认证拦截器未生效，'
+                        '控制台数据接口仅靠 require_perm 的登录校验保护，且注册接口默认开放——'
+                        '任何能访问本端口的人都可以注册账号进入控制台。'
+                        '建议仅内网启用，或配置 ADMIN_UI_ALLOW_IPS')
+        if not cfg.auth_apis_enabled:
+            Logger.warn('ADMIN_UI_ENABLED=true 但 AUTH_APIS_ENABLED=false：登录接口未注册，'
+                        '管理控制台将无法登录（用户体系由外部 IdP 接管时可忽略本告警）')
+
     # 便于调用方拿到与本 app 绑定的扩展对象（不依赖模块级全局）
     app.api = api
     app.socketio = socketio

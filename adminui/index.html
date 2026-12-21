@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PyFlask 管理控制台</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- 控制台壳页面：CSP 为 script-src 'self'，全部逻辑在 app.js（零内联脚本/事件属性）。
+         路由为 hash 路由（#/overview 等），服务端只服务本页面与静态资源。 -->
+    <div id="app">
+        <noscript>管理控制台需要启用 JavaScript。</noscript>
+    </div>
+    <script src="app.js"></script>
+</body>
+</html>

@@ -138,13 +138,17 @@ echo "  来源: $APP_SRC"
 mkdir -p "$BASE" "$BASE/logs"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR"
-# 只拷运行需要的东西
-for item in flask_server webui storage scripts; do
+# 只拷运行需要的东西（adminui 是管理控制台的静态资源目录，随 ADMIN_UI_ENABLED 使用）
+for item in flask_server webui adminui storage scripts; do
     [ -d "$APP_SRC/$item" ] && cp -r "$APP_SRC/$item" "$APPDIR"/
 done
 for item in wsgi.py requirements.txt; do
     [ -f "$APP_SRC/$item" ] && cp -f "$APP_SRC/$item" "$APPDIR"/
 done
+# storage 是上传文件根目录，也是 README 推荐的 SQLite 库所在（sqlite:////.../storage/app.db）；
+# 源码没有该目录（如只拷了部分文件）时也要创建，否则按 README 配置 SQLite 会因
+# 目录不存在而"unable to open database file"崩溃循环
+mkdir -p "$APPDIR/storage"
 # 依赖锁定文件随部署包走（与 wheels/ 一一对应），拷进应用目录供离线安装/日后重装
 [ -f "$HERE/requirements.lock.txt" ] && cp -f "$HERE/requirements.lock.txt" "$APPDIR"/
 # 清掉缓存目录

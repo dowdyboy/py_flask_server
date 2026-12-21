@@ -40,6 +40,8 @@ def test_default_app_registers_everything_except_off_by_default_modules(client):
     # 默认关闭的模块：接口不注册
     assert '/api/v1/rbac/roles' not in rules   # RBAC_ENABLED 默认 false
     assert '/api/v1/ops/mqtt' not in rules     # MQTT_ENABLED 默认 false
+    assert '/ops-console' not in rules           # 管理控制台默认关闭
+    assert '/api/v1/admin/overview' not in rules
 
 
 # ---------------- 单开关裁剪 ----------------
